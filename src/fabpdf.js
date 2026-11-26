@@ -77,6 +77,13 @@ function makeFabPdf(jsPDF, D) {
     const L = Array.isArray(lines) ? lines : [lines];
     L.forEach((s, i) => txt(s, tx + (right ? 0.8 : -0.8), ty + 1.1 + i * 3, { align: right ? 'left' : 'right', size: o.size || 7, bold: i === 0 && o.bold, color: o.tc || INK }));
   }
+  // datum flag: a filled triangle sitting on the datum line, with a label
+  function datumFlag(x, y, label, o = {}) {
+    fill(o.c || BLUE); pen(THIN, o.c || BLUE);
+    doc.triangle(x - 1.6, y - 2.6, x + 1.6, y - 2.6, x, y, 'F');
+    if (label) txt(label, x + (o.right ? -2.4 : 2.4), o.below ? y + 3.6 : y - 0.9, { size: o.size || 6.2, bold: true, color: o.c || BLUE, align: o.right ? 'right' : 'left' });
+    pen(THIN, INK);
+  }
   function balloon(n, x, y, px, py) {
     pen(THIN);
     ln(px, py, x, y);
@@ -174,7 +181,7 @@ function makeFabPdf(jsPDF, D) {
   txt('U/S WEATHERBOARD LIP', E.X(-122), E.Y(top) + 2.6, { size: 5.5, color: CL, align: 'right' });
   pen(MED, CL);
   ln(E.X(-120), E.Y(yL0), E.X(Wd + 60), E.Y(0));
-  txt('SLAB (FALLS ' + f1(yL0) + ' TO BRICK)', E.X(-122), E.Y(yL0) + 0.8, { size: 5.5, color: CL, align: 'right' });
+  txt('SLAB (FALLS ' + f0(yL0) + ' TO BRICK)', E.X(-122), E.Y(yL0) + 0.8, { size: 5.5, color: CL, align: 'right' });
   hatch(E.X(Wd), E.Y(D.ceiling.plaster), E.X(Wd) + 3, E.Y(0), 1.6, CL);
   txt('BRICK', E.X(Wd) + 4.5, E.Y(1300), { size: 5.5, color: CL, angle: 90 });
   // members
@@ -227,6 +234,36 @@ function makeFabPdf(jsPDF, D) {
   balloon(5, E.X(Wd + 35), E.Y(330), E.X(RL.x0 + 20), E.Y(4));
   balloon(6, E.X(D.tabs.list[0].x - 120), E.Y(top - 260), E.X(D.tabs.list[0].x - 10), E.Y(top + 12));
   balloon(7, E.X(Wd - 200), E.Y(460), E.X(D.pass.x - 6), E.Y(D.pass.ys[2]));
+  // DATUM 0 = top of the U (level); every hole height is measured down from it
+  datumFlag(E.X(-60), E.Y(top), null);
+  txt('DATUM 0 = TOP OF U (LEVEL)', E.X(-30), E.Y(top) + 6.5, { size: 6.2, bold: true, color: BLUE, align: 'right' });
+  txt('all hole heights measured DOWN from here', E.X(-30), E.Y(top) + 9.5, { size: 5.3, color: BLUE, align: 'right' });
+  // slab spot levels at each leg: the slab is not level, so the legs differ
+  datumFlag(E.X(LL.x0 - 30), E.Y(yL0), `SLAB AT ${f0(LL.height)}`, { right: true, below: true, c: INK, size: 6 });
+  datumFlag(E.X(RL.x1 + 30), E.Y(0), `SLAB AT ${f0(RL.height)}`, { below: true, c: INK, size: 6 });
+  // hole ordinates on BOTH legs, down from datum 0, written inside the U
+  {
+    const rx = { L: LL.x1 - 15, R: RL.x0 + 15 };
+    for (const side of ['L', 'R']) {
+      const leg = side === 'L' ? LL : RL, y0 = side === 'L' ? yL0 : 0;
+      const xs = E.X(rx[side]), xl = side === 'L' ? E.X(LL.x1) + 7 : E.X(RL.x0) - 7;
+      D.rivnuts[side].ys.forEach((y) => {
+        const d = leg.height - y, yy = E.Y(y0 + y);
+        pen(MED); doc.circle(xs, yy, 0.7); dot(xs, yy, 0.2);
+        pen(THIN); ln(xs, yy, xl, yy);
+        txt(f0(d), xl + (side === 'L' ? 0.8 : -0.8), yy + 1.05, { size: 6, align: side === 'L' ? 'left' : 'right' });
+      });
+    }
+    // pass-throughs (H1) on leg 2
+    const px = E.X(RL.x0) - 22;
+    D.pass.ys.forEach((y) => {
+      const yy = E.Y(y);
+      pen(THIN, BLUE); ln(E.X(D.pass.x) - (D.pass.flangeOD / 2) * s1, yy, px, yy); pen(THIN, INK);
+      txt(`H1 ${f0(RL.height - y)}`, px - 0.8, yy + 1.05, { size: 6, align: 'right', color: BLUE });
+    });
+    txt('RIVNUT (H2) AND PASS-THROUGH (H1) CENTRES, DOWN FROM DATUM 0', E.X(Wd / 2), E.Y(top - bH) + 9.5, { size: 6, align: 'center', bold: true });
+    txt(`Same heights on both legs. Leg 1 stands on slab ${f0(RL.height - LL.height)} higher, so it is ${f0(RL.height - LL.height)} shorter (cut ${f0(LL.cut)} vs ${f0(RL.cut)}).`, E.X(Wd / 2), E.Y(top - bH) + 13, { size: 6, align: 'center', color: ACC });
+  }
   sectionMark(E.X(Wd - 50), E.Y(top) - 21, 'A', [1, 0]);
   sectionMark(E.X(Wd - 50), E.Y(-90), 'A', [1, 0]);
   pen(THIN, INK, [4, 1, 1, 1]); ln(E.X(Wd - 50), E.Y(top) - 18, E.X(Wd - 50), E.Y(-90) - 3);
@@ -290,8 +327,8 @@ function makeFabPdf(jsPDF, D) {
     txt('GENERAL NOTES', x0, y0, { size: 8, bold: true });
     const notes = [
       `1. All members 316 stainless. Legs and beam welded into one inverted U, ${f1(Wd)} wide.`,
-      `2. Heights are measured from the slab at each leg; the slab falls ${f1(yL0)} from left to right.`,
-      '   Cut legs to suit: the TOP OF THE U must be level and butt the weatherboard lip.',
+      `2. DATUM 0 = top of the U (level, butts the weatherboard lip). All hole heights are measured DOWN`,
+      `   from it and are the same on both legs. The slab falls ${f0(yL0)} left to right, so leg 1 is ${f0(yL0)} shorter.`,
       '3. Top beam sits on the legs; seal-weld all round (no open ends).',
       `4. Ceiling tabs: 3 thk, ${D.tabs.l} long: ${D.tabs.weld} flat on the beam, S-bent ${D.tabs.rise} rise over ${D.tabs.s}, flat ${D.tabs.l - D.tabs.weld - D.tabs.s}. Weld to the`,
       `   beam top (${D.tabs.weld} lap, both sides + end) on the joist centrelines. See sheet 2.`,
@@ -356,13 +393,23 @@ function makeFabPdf(jsPDF, D) {
     dimH(cx, X(RL.w), A.Y(hTop) - 6, A.Y(D.pass.ys[2]), A.Y(hTop), f1(D.pass.fromBrick), { size: 6.5 });
     dimH(X(0), X(D.pass.overlap), A.Y(hTop) - 6, A.Y(hTop), A.Y(hTop), f1(D.pass.overlap), { size: 6.5 });
     dimH(X(0), X(RL.w), A.Y(hTop) - 12, A.Y(hTop), A.Y(hTop), f1(RL.w), { size: 6.5 });
-    let xl = X(RL.w) + 8;
-    for (const y of D.pass.ys) { dimV(A.Y(0), A.Y(y), xl, X(RL.w), cx + 2, f1(y), { size: 6.5 }); xl += 7; }
-    txt('CENTRES FROM THE SLAB, 80 APART; RIVNUT AT 120 SITS MIDWAY', X(RL.w) + 8, A.Y(0) + 4.5, { size: 5.2, color: CL });
+    // ordinates DOWN from datum 0 (top of the U), with the slab-up values as a check
+    const ox = X(RL.w) + 9;
+    txt('DOWN FROM DATUM 0', ox, A.Y(hTop) + 4, { size: 5.8, bold: true, color: BLUE });
+    txt('(above slab)', ox + 22, A.Y(hTop) + 8, { size: 5.2, color: CL });
+    for (const y of D.pass.ys) {
+      pen(THIN); ln(cx + (D.pass.hole / 2) * s + 0.5, A.Y(y), ox - 1, A.Y(y));
+      txt(f0(RL.height - y), ox, A.Y(y) + 1.1, { size: 6.5, bold: true });
+      txt(`(${f0(y)})`, ox + 22, A.Y(y) + 1.1, { size: 5.8, color: CL });
+    }
+    pen(THIN, CL, [0.8, 0.6]); ln(X(15) + 1.6, A.Y(rv), ox - 1, A.Y(rv)); pen(THIN, INK);
+    txt(f0(RL.height - rv), ox, A.Y(rv) + 1.1, { size: 6.5 });
+    txt(`(${f0(rv)})  rivnut`, ox + 22, A.Y(rv) + 1.1, { size: 5.8, color: CL });
     dimV(A.Y(D.pass.ys[0]), A.Y(D.pass.ys[1]), cx - 14, null, null, f1(D.pass.ys[1] - D.pass.ys[0]), { size: 6.5 });
     leader(cx - (D.pass.hole / 2) * s * 0.7, A.Y(D.pass.ys[2]) - (D.pass.hole / 2) * s * 0.7, X(0) - 8, A.Y(D.pass.ys[2]) - 22, [`3 × Ø${f1(D.pass.hole)} THRU BOTH WALLS`, 'for the Ø38.1 tubes'], { size: 6, bold: true });
     if (black) leader(cx - (D.pass.ring / 2) * s * 0.7, A.Y(D.pass.ys[1]) - (D.pass.ring / 2) * s * 0.7, X(0) - 8, A.Y(D.pass.ys[1]) - 10, [`Ø${D.pass.ring} BARE RING`, 'BOTH FACES,', 'MASK BEFORE', 'COATING'], { size: 6, bold: true, c: BLUE, tc: BLUE });
     pen(MED, CL); ln(X(-30), A.Y(0), X(RL.w + 30), A.Y(0)); txt('SLAB', X(-30), A.Y(0) + 3, { size: 5.5, color: CL });
+    txt(f0(RL.height), ox, A.Y(0) + 1.1, { size: 6.5, bold: true }); txt('(0)  slab at leg 2', ox + 22, A.Y(0) + 1.1, { size: 5.8, color: CL });
     txt('BRICK SIDE', X(RL.w) - 1, A.Y(hTop) + 4, { size: 5.5, color: CL, align: 'right' });
     viewTitle(X(50) + 6, 146, 'DETAIL A: RIGHT LEG, OUTSIDE FACE', '1 : 3', 'viewed from outside');
   }
@@ -574,13 +621,14 @@ function makeFabPdf(jsPDF, D) {
   sheet(3);
   {
     const s = 0.08;
-    // outside faces viewed from outside: brick (right leg) on the LEFT of the page
+    // outside faces viewed from outside, as on sheet 1: leg 1 on the left of the page, leg 2 (brick) on the right;
+    // both opening-side edges face each other across the middle
     const legs = [
-      { title: 'LEG 2 (RIGHT, AGAINST BRICK)', w: RL.w, h: RL.height, fix: D.rivnuts.R, ox: 70, fixFromEdge: 15, edgeSide: 'right', pass: true },
-      { title: 'LEG 1 (LEFT)', w: LL.w, h: LL.height, fix: D.rivnuts.L, ox: 175, fixFromEdge: 15, edgeSide: 'left', pass: false },
+      { title: 'LEG 1 (LEFT, WEATHERBOARD SIDE)', w: LL.w, h: LL.height, cut: LL.cut, fix: D.rivnuts.L, ox: 72, fixFromEdge: 15, edgeSide: 'right', pass: false },
+      { title: 'LEG 2 (RIGHT, AGAINST BRICK)', w: RL.w, h: RL.height, cut: RL.cut, fix: D.rivnuts.R, ox: 168, fixFromEdge: 15, edgeSide: 'left', pass: true },
     ];
     for (const g of legs) {
-      const V0 = view(g.ox, 250, s);
+      const V0 = view(g.ox, 250 - (RL.height - g.h) * s, s); // legs aligned at DATUM 0 (top of the U)
       const xEdge = g.edgeSide === 'left' ? 0 : g.w; // the opening-side edge as seen from outside
       pen(THICK); fill(black ? [86, 86, 90] : [225, 226, 228]);
       vrect(V0, 0, pt, g.w, g.h - bH, 'S');
@@ -594,29 +642,48 @@ function makeFabPdf(jsPDF, D) {
       g.fix.ys.forEach((y, i) => {
         pen(MED); fill([255, 255, 255]); doc.circle(V0.X(fx), V0.Y(y), 1.0, 'FD');
         dot(V0.X(fx), V0.Y(y), 0.25);
-        // ordinate dims from the slab, on the outer side
-        const xl = g.edgeSide === 'left' ? V0.X(0) - 8 : V0.X(g.w) + 8;
-        pen(THIN); ln(V0.X(fx) + (g.edgeSide === 'left' ? -1.5 : 1.5), V0.Y(y), xl, V0.Y(y));
-        txt(f0(y), xl + (g.edgeSide === 'left' ? -1 : 1), V0.Y(y) + 1.1, { size: 6.5, align: g.edgeSide === 'left' ? 'right' : 'left', bold: i === 0 || i === g.fix.ys.length - 1 });
+        // ordinates DOWN from datum 0 (top of the U), on the outer side; slab-up value in brackets as a check
+        const xl = g.edgeSide === 'left' ? V0.X(0) - 8 : V0.X(g.w) + 8, L = g.edgeSide === 'left';
+        pen(THIN); ln(V0.X(fx) + (L ? -1.5 : 1.5), V0.Y(y), xl, V0.Y(y));
+        txt(f0(g.h - y), xl + (L ? -1 : 1), V0.Y(y) + 1.1, { size: 6.5, align: L ? 'right' : 'left', bold: true });
+        txt(`(${f0(y)})`, xl + (L ? -12 : 12), V0.Y(y) + 1.1, { size: 5.6, align: L ? 'right' : 'left', color: CL });
       });
-      const x0l = g.edgeSide === 'left' ? V0.X(0) - 8 : V0.X(g.w) + 8;
-      pen(THIN); ln(x0l, V0.Y(0), V0.X(g.edgeSide === 'left' ? 0 : g.w), V0.Y(0)); txt('0', x0l + (g.edgeSide === 'left' ? -1 : 1), V0.Y(0) + 1.1, { size: 6.5, align: g.edgeSide === 'left' ? 'right' : 'left', bold: true });
-      txt('SLAB', x0l + (g.edgeSide === 'left' ? -6 : 6), V0.Y(0) + 4.5, { size: 5.5, color: CL, align: 'center' });
+      const x0l = g.edgeSide === 'left' ? V0.X(0) - 8 : V0.X(g.w) + 8, Lf = g.edgeSide === 'left';
+      pen(THIN); ln(x0l, V0.Y(0), V0.X(Lf ? 0 : g.w), V0.Y(0));
+      txt(f0(g.h), x0l + (Lf ? -1 : 1), V0.Y(0) + 1.1, { size: 6.5, align: Lf ? 'right' : 'left', bold: true });
+      txt('SLAB', x0l + (Lf ? -1 : 1), V0.Y(0) + 4.5, { size: 5.5, color: CL, align: Lf ? 'right' : 'left' });
+      pen(THIN); ln(x0l, V0.Y(g.h), V0.X(Lf ? 0 : g.w), V0.Y(g.h));
+      txt('0', x0l + (Lf ? -1 : 1), V0.Y(g.h) - 1.2, { size: 6.5, align: Lf ? 'right' : 'left', bold: true, color: BLUE });
+      txt(`CUT ${f0(g.cut)}`, V0.X(g.w / 2), 280 - 4.5, { size: 6, align: 'center', bold: true });
       // pass-through holes on the right leg
-      if (g.pass) for (const y of D.pass.ys) { pen(MED); doc.circle(V0.X(D.pass.fromBrick), V0.Y(y), (D.pass.hole / 2) * s); }
+      if (g.pass) for (const y of D.pass.ys) {
+        const hx = g.w - D.pass.fromBrick; // 35 off the brick face, which is this leg's right edge from outside
+        pen(MED); doc.circle(V0.X(hx), V0.Y(y), (D.pass.hole / 2) * s);
+        // H1 ordinates on the brick side (the rivnut column is on the opening side)
+        const xi = V0.X(g.w) + 8;
+        pen(THIN, BLUE); ln(V0.X(hx) + (D.pass.hole / 2) * s, V0.Y(y), xi, V0.Y(y)); pen(THIN, INK);
+        txt(`H1 ${f0(g.h - y)}`, xi + 1, V0.Y(y) + 1.1, { size: 6, color: BLUE });
+        txt(`(${f0(y)})`, xi + 14, V0.Y(y) + 1.1, { size: 5.6, color: CL });
+      }
       dimH(V0.X(Math.min(fx, xEdge)), V0.X(Math.max(fx, xEdge)), V0.Y(g.h) - 7, V0.Y(g.h - bH), V0.Y(g.h - bH), f1(g.fixFromEdge), { size: 6.5 });
       dimH(V0.X(0), V0.X(g.w), V0.Y(g.h) - 14, V0.Y(g.h), V0.Y(g.h), f1(g.w), { size: 6.5 });
-      txt(g.title, V0.X(g.w / 2), 280 - 12, { size: 8, bold: true, align: 'center' });
-      txt('OUTSIDE FACE, VIEWED FROM OUTSIDE', V0.X(g.w / 2), 280 - 8, { size: 6, align: 'center', color: CL });
-      txt('OPENING SIDE', V0.X(xEdge) + (g.edgeSide === 'left' ? 2 : -2), V0.Y(g.h * 0.55), { size: 5.5, color: ACC, angle: 90, align: 'center' });
+      txt(g.title, V0.X(g.w / 2), 280 - 15, { size: 8, bold: true, align: 'center' });
+      txt('OUTSIDE FACE, VIEWED FROM OUTSIDE', V0.X(g.w / 2), 280 - 11, { size: 6, align: 'center', color: CL });
     }
-    txt('SCALE 1 : 12.5', 122, 280 - 3.5, { size: 6.5, align: 'center', color: CL });
+    {
+      // DATUM 0 drawn across both legs: the level top of the U
+      const yD = 250 - RL.height * s;
+      pen(THIN, BLUE, [3, 1, 0.6, 1]); ln(30, yD, 232, yD); pen(THIN, INK);
+      datumFlag(228, yD, 'DATUM 0', { right: true });
+      txt(`Legs drawn aligned at DATUM 0: leg 1's slab is ${f0(RL.height - LL.height)} higher, so its bottom finishes ${f0(RL.height - LL.height)} short of leg 2's.`, 122, 250 + 7, { size: 6, align: 'center', color: ACC });
+    }
+    txt('SCALE 1 : 12.5', 122, 280 - 1, { size: 6.5, align: 'center', color: CL });
     if (D.rivnuts.fromTop) {
       const chain = (leg, ys) => `${f0(ys[0])} + ${ys.length - 1} × ${f0(D.rivnuts.pitch)} + ${f0(D.rivnuts.fromTop)} = ${f0(leg.height)}`;
-      txt(`LEG 2: ${chain(RL, D.rivnuts.R.ys)}      LEG 1: ${chain(LL, D.rivnuts.L.ys)}   (set out down from the level top of the U)`, 122, 18.5, { size: 6.5, bold: true, align: 'center', color: BLUE });
+      txt(`LEG 1: ${chain(LL, D.rivnuts.L.ys)}      LEG 2: ${chain(RL, D.rivnuts.R.ys)}   (slab up; bracketed on the drawing)`, 122, 18.5, { size: 6.5, bold: true, align: 'center', color: BLUE });
     }
-    txt(D.rivnuts.fromTop ? `RIVNUT HEIGHTS FROM THE SLAB: ${D.rivnuts.R.ys.length} PER LEG AT ${f0(D.rivnuts.pitch)} CENTRES, FIRST ${f0(D.rivnuts.fromTop)} BELOW THE TOP OF THE U` : `RIVNUT HEIGHTS FROM THE SLAB AT EACH LEG: ${D.rivnuts.R.ys.length} PER LEG, ~${f1(D.rivnuts.pitch)} PITCH, 100 OFF THE SLAB AND 100 BELOW THE HEADBOX (CEILING LINE)`, 122, 14, { size: 6.5, bold: true, align: 'center', maxWidth: 210 });
-    txt('shaded strip = 30 side-frame overlap; rivnuts on its centreline', 122, 280, { size: 6, align: 'center', color: ACC });
+    txt(D.rivnuts.fromTop ? `HOLE HEIGHTS DOWN FROM DATUM 0 (TOP OF U): RIVNUTS ${D.rivnuts.R.ys.length} PER LEG AT ${f0(D.rivnuts.pitch)} CENTRES FROM ${f0(D.rivnuts.fromTop)}, SAME ON BOTH LEGS` : `RIVNUT HEIGHTS FROM THE SLAB AT EACH LEG: ${D.rivnuts.R.ys.length} PER LEG, ~${f1(D.rivnuts.pitch)} PITCH, 100 OFF THE SLAB AND 100 BELOW THE HEADBOX (CEILING LINE)`, 122, 14, { size: 6.5, bold: true, align: 'center', maxWidth: 210 });
+    txt('shaded strip = 30 side-frame overlap on the opening side of each leg; rivnuts on its centreline', 122, 250 + 11, { size: 6, align: 'center', color: ACC });
   }
   // hole schedule
   {

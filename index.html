@@ -7587,13 +7587,19 @@ function buildUBeam(L, grp) {
    --------------------------------------------------------------------------------------------- */
 
 class SolidBuilder {
-  constructor() { this.v = []; this.t = []; this.map = new Map(); }
+  // tg: the surface each triangle belongs to (a label per strip/annulus/face call, or one shared by the strips of a
+  // duct), so the display can shade each surface smoothly and keep the creases between surfaces crisp
+  constructor() { this.v = []; this.t = []; this.tg = []; this.map = new Map(); this.idm = new Map(); this.g = 0; this.cur = 0; }
   vert(p) {
+    let i = this.idm.get(p); // the same point object again (rings are shared by neighbouring strips): no key needed
+    if (i !== undefined) return i;
     const k = `${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)},${Math.round(p[2] * 1e6)}`;
-    let i = this.map.get(k);
+    i = this.map.get(k);
     if (i === undefined) { i = this.v.length; this.v.push([p[0], p[1], p[2]]); this.map.set(k, i); }
+    this.idm.set(p, i);
     return i;
   }
+  label(g) { this.cur = g ?? `s${this.g++}`; }
   // add a triangle, wound so its normal points along `dir` (a vector, or a function of the centroid)
   tri(a, b, c, dir) {
     const A = this.v[a], B = this.v[b], C = this.v[c];
@@ -7604,10 +7610,12 @@ class SolidBuilder {
     const ce = [(A[0] + B[0] + C[0]) / 3, (A[1] + B[1] + C[1]) / 3, (A[2] + B[2] + C[2]) / 3];
     const d = typeof dir === 'function' ? dir(ce) : dir;
     if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] >= 0) this.t.push(a, b, c); else this.t.push(a, c, b);
+    this.tg.push(this.cur);
   }
   // join two rings (same length) with quads; `side` +1 = normals away from the local axis, -1 = towards it.
   // skip(i) leaves out the quad between point i and i+1
-  strip(rA, rB, side, skip) {
+  strip(rA, rB, side, skip, g) {
+    this.label(g);
     const n = rA.length, ia = rA.map((p) => this.vert(p)), ib = rB.map((p) => this.vert(p));
     const ca = centroid(rA), cb = centroid(rB);
     for (let i = 0; i < n; i++) {
@@ -7622,7 +7630,8 @@ class SolidBuilder {
     }
   }
   // a planar face: outer loop + holes (arrays of 3D points), triangulated in the plane with normal `nrm`
-  face(outer, holes, nrm) {
+  face(outer, holes, nrm, g) {
+    this.label(g);
     const ax = Math.abs(nrm[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0];
     const e1 = norm(cross(ax, nrm)), e2 = cross(nrm, e1);
     const to2 = (p) => new THREE.Vector2(p[0] * e1[0] + p[1] * e1[1] + p[2] * e1[2], p[0] * e2[0] + p[1] * e2[1] + p[2] * e2[2]);
@@ -7632,7 +7641,8 @@ class SolidBuilder {
     for (const [a, b, c] of tris) this.tri(idx[a], idx[b], idx[c], nrm);
   }
   // ring strip between two loops that lie in one plane (an annulus); n = plane normal
-  annulus(rA, rB, nrm) {
+  annulus(rA, rB, nrm, g) {
+    this.label(g);
     const ia = rA.map((p) => this.vert(p)), ib = rB.map((p) => this.vert(p)), n = rA.length;
     for (let i = 0; i < n; i++) { const j = (i + 1) % n; this.tri(ia[i], ib[i], ib[j], nrm); this.tri(ia[i], ib[j], ia[j], nrm); }
   }
@@ -7655,6 +7665,31 @@ class SolidBuilder {
     g.setIndex(this.t.slice());
     return g;
   }
+  // for the screen: every surface smooth-shaded on its own (area-weighted vertex normals), so a duct reads as one smooth
+  // surface while its edges against flanges and ends stay crisp. Vertices are split only where surfaces meet.
+  displayGeometry() {
+    const T = this.t, V = this.v, nT = T.length / 3, labels = new Map(), local = new Map();
+    const pos = [], nrm = [], idx = new Uint32Array(T.length);
+    for (let f = 0; f < nT; f++) {
+      let li = labels.get(this.tg[f]); if (li === undefined) { li = labels.size; labels.set(this.tg[f], li); }
+      const a = V[T[3 * f]], b = V[T[3 * f + 1]], c = V[T[3 * f + 2]];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; // area-weighted
+      for (let k = 0; k < 3; k++) {
+        const v = T[3 * f + k], key = li * 4194304 + v;
+        let j = local.get(key);
+        if (j === undefined) { j = pos.length / 3; local.set(key, j); pos.push(V[v][0], V[v][1], V[v][2]); nrm.push(0, 0, 0); }
+        nrm[3 * j] += nx; nrm[3 * j + 1] += ny; nrm[3 * j + 2] += nz;
+        idx[3 * f + k] = j;
+      }
+    }
+    for (let j = 0; j < nrm.length; j += 3) { const l = Math.hypot(nrm[j], nrm[j + 1], nrm[j + 2]) || 1; nrm[j] /= l; nrm[j + 1] /= l; nrm[j + 2] /= l; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    return g;
+  }
 }
 function centroid(r) { const c = [0, 0, 0]; for (const p of r) { c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; } return c.map((v) => v / r.length); }
 function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
@@ -7665,6 +7700,8 @@ function norm(a) { const l = Math.hypot(...a); return a.map((v) => v / l); }
 // starting at the middle of the top edge and running anticlockwise. Evenly spaced points pair up with evenly spaced
 // points on a circle (circleLike), so the round ends stay truly round and every loft is smooth
 const RR_N = 128;
+// resolution of the two model-built pieces: sections along the path (M) and points round each section (N)
+const SHOE_M = 160, SHOE_N = 192, TRAN_M = 160, TRAN_N = 256;
 function rrOffsets(w, h, rT, rB) {
   const hw = w / 2, hh = h / 2, dense = [];
   const line = (n, x0, y0, x1, y1) => { for (let i = 0; i < n; i++) dense.push([x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]); };
@@ -7919,12 +7956,49 @@ function rrAt(a, b, rc, s) {
 }
 const rrPerim = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * (a - rc) + 4 * (b - rc) + 2 * Math.PI * rc; };
 const rrArea = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * a * b - (4 - Math.PI) * rc * rc; };
-// N points evenly by arc length in the plane (Wd, Hd) about C; bump(x, y) pushes a point inwards (crush ribs)
-function rrRing(C, Wd, Hd, a, b, rc, N, bump) {
-  const P = rrPerim(a, b, rc), out = [];
+/* How the N points of a section are spread round it: a blend of arc length (1 − β) and turning (β). Pure arc length
+   leaves a tight corner with one or two points, so it looks faceted; pure turning leaves the flat sides empty. The
+   blend gives each R1.5 slot corner ~16 points at N = 256 and keeps point k pointing in nearly the same direction from
+   one section to the next, so the surface doesn't shear as the section morphs from round to slot. On a circle it is
+   exactly even, so it meets the round sockets and spigots point for point. */
+const RING_BETA = 0.3;
+// a rounded rectangle (circular corners) in the plane (Wd, Hd) about C, starting at the top centre and running towards
+// −Wd; σ is piecewise linear in arc length, so the spread is exact. bump(x, y) pushes a point inwards (crush ribs)
+function rrRing(C, Wd, Hd, a, b, rc, N, bump, beta = RING_BETA) {
+  rc = Math.min(rc, a, b);
+  const ea = Math.max(0, a - rc), eb = Math.max(0, b - rc), q = (Math.PI * rc) / 2, P = 4 * ea + 4 * eb + 4 * q, hp = Math.PI / 2;
+  const segs = [[ea, 0], [q, hp], [2 * eb, 0], [q, hp], [2 * ea, 0], [q, hp], [2 * eb, 0], [q, hp], [ea, 0]];
+  const wt = segs.map(([len, turn]) => (1 - beta) * (len / P) + beta * (turn / (2 * Math.PI)));
+  const out = [];
+  let j = 0, s0 = 0, w0 = 0;
   for (let k = 0; k < N; k++) {
-    const [x, y, nx, ny] = rrAt(a, b, rc, (k / N) * P), h = bump ? bump(x, y) : 0, X = x + nx * h, Y = y + ny * h;
+    const target = k / N;
+    while (j < segs.length - 1 && w0 + wt[j] <= target) { w0 += wt[j]; s0 += segs[j][0]; j++; }
+    const s = s0 + (wt[j] > 0 ? ((target - w0) / wt[j]) * segs[j][0] : 0);
+    const [x, y, nx, ny] = rrAt(a, b, rc, s), h = bump ? bump(x, y) : 0, X = x + nx * h, Y = y + ny * h;
     out.push([C[0] + Wd[0] * X + Hd[0] * Y, C[1] + Wd[1] * X + Hd[1] * Y, C[2] + Wd[2] * X + Hd[2] * Y]);
+  }
+  return out;
+}
+// the same spread for a superellipse (|x/a|^n + |y/b|^n = 1), through a dense polyline; starts at angle `phase`
+function seRingBlend(C, Wd, Hd, a, b, n, N, phase, beta = RING_BETA) {
+  if (Math.abs(a - b) < 1e-9 && Math.abs(n - 2) < 1e-9) return seRing(C, Wd, Hd, a, b, n, N, phase); // a circle: already even
+  const M = 1024, X = new Float64Array(M + 1), Y = new Float64Array(M + 1), Sg = new Float64Array(M + 1), e = 2 / n;
+  for (let i = 0; i <= M; i++) { const f = phase + (2 * Math.PI * i) / M, c = Math.cos(f), sn = Math.sin(f); X[i] = Math.sign(c) * Math.abs(c) ** e * a; Y[i] = Math.sign(sn) * Math.abs(sn) ** e * b; }
+  let Ltot = 0, Ttot = 0, prev = Math.atan2(Y[1] - Y[0], X[1] - X[0]);
+  const L = new Float64Array(M + 1), T = new Float64Array(M + 1);
+  for (let i = 1; i <= M; i++) {
+    const dx = X[i] - X[i - 1], dy = Y[i] - Y[i - 1], ang = Math.atan2(dy, dx);
+    let d = ang - prev; d -= 2 * Math.PI * Math.round(d / (2 * Math.PI)); prev = ang;
+    Ltot += Math.hypot(dx, dy); Ttot += Math.abs(d); L[i] = Ltot; T[i] = Ttot;
+  }
+  for (let i = 0; i <= M; i++) Sg[i] = (1 - beta) * (L[i] / Ltot) + beta * (T[i] / (Ttot || 1));
+  const out = [];
+  for (let k = 0, i = 0; k < N; k++) {
+    const target = (k / N) * Sg[M];
+    while (i < M - 1 && Sg[i + 1] <= target) i++;
+    const f = (target - Sg[i]) / (Sg[i + 1] - Sg[i] || 1), x = X[i] + (X[i + 1] - X[i]) * f, y = Y[i] + (Y[i + 1] - Y[i]) * f;
+    out.push([C[0] + Wd[0] * x + Hd[0] * y, C[1] + Wd[1] * x + Hd[1] * y, C[2] + Wd[2] * x + Hd[2] * y]);
   }
   return out;
 }
@@ -7938,8 +8012,8 @@ function ringsFromModel(model, M, N, phase) {
     const K = vmul(vsub(qb.T, qa.T), 1 / (model.L * (Math.min(1, u + e) - Math.max(0, u - e))));
     F.push({ C: q.C, T: q.T, Wd: q.Wd, Hd: q.Hd, K });
     const rr = q.rc != null; // rounded rectangles with circular corners (the black model), else superellipses
-    inner.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a, q.b, q.rc, N) : seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
-    outer.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.rc + t, N) : seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
+    inner.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a, q.b, q.rc, N) : seRingBlend(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
+    outer.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.rc + t, N) : seRingBlend(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
     const ka = Math.hypot(...K), Nk = ka > 1e-6 ? vmul(K, 1 / ka) : [0, 0, 0];
     const dep = 2 * Math.hypot(q.a * vdot(Nk, q.Wd), q.b * vdot(Nk, q.Hd));
     rep.push({ s: u * model.L, area: q.rc != null ? rrArea(q.a, q.b, q.rc) : seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
@@ -7954,7 +8028,7 @@ function ringsFromModel(model, M, N, phase) {
    only as far as the bend needs, with its area easing from the duct's to the pipe's. Ends in a socket with a stop
    for the PVC, or a spigot for the flex. */
 function shoeSolid(p) {
-  if (p.model) { const D = ringsFromModel(p.model, 96, 96, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
+  if (p.model) { const D = ringsFromModel(p.model, SHOE_M, SHOE_N, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
   const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
   const N = 96, M = 96;
   const P0 = [xv, H - tf, zv];
@@ -8017,7 +8091,7 @@ function assembleShoe(p, D, centreAt, extra) {
   B.strip(sO0, sO1, 1);
   B.annulus(sO1, sI1, [0, 1, 0]);
   B.strip(sI1, D.inner[0], -1);
-  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
+  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1, null, 'ductOut'); B.strip(D.inner[j], D.inner[j + 1], -1, null, 'ductIn'); }
   const qE = D.F[M], oE = D.outer[M], iE = D.inner[M];
   const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(qE.T, d)));
   if (mode === 'socket') {
@@ -8040,7 +8114,7 @@ function assembleShoe(p, D, centreAt, extra) {
    exponent 2 → 10) with its area easing from the pipe's to the slot's. Then a flange that stops on the sleeve end
    and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
-  if (p.model) { const D = ringsFromModel(p.model, 80, RR_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
+  if (p.model) { const D = ringsFromModel(p.model, TRAN_M, TRAN_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
   const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
@@ -8078,10 +8152,10 @@ function assembleTransition(p, D, centreAt, extra) {
     const i1 = mv(i0, -sockLen), o1 = mv(o0, -sockLen);
     B.strip(i1, i0, -1); B.strip(o1, o0, 1); B.annulus(o1, i1, vmul(q0.T, -1));
   }
-  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
+  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1, null, 'ductOut'); B.strip(D.inner[j], D.inner[j + 1], -1, null, 'ductIn'); }
   const fx0 = S.x0 - 0.006, fx1 = Math.min(W - 0.004, S.x1 + 0.006);
-  const FO = rrOffsets(fx1 - fx0, (S.y1 - S.y0) + 0.016, 0.006, 0.006), fcx = (fx0 + fx1) / 2;
-  const F0 = placeRing(FO, fcx, cy, zF0), F1 = placeRing(FO, fcx, cy, zF1);
+  const fcx = (fx0 + fx1) / 2, fa = (fx1 - fx0) / 2, fb = ((S.y1 - S.y0) + 0.016) / 2;
+  const F0 = rrRing([fcx, cy, zF0], [1, 0, 0], [0, 1, 0], fa, fb, 0.006, N), F1 = rrRing([fcx, cy, zF1], [1, 0, 0], [0, 1, 0], fa, fb, 0.006, N);
   B.annulus(D.outer[M], F0, [0, 0, -1]);
   B.strip(F0, F1, 1);
   const Z = (z) => [cx, cy, z];
@@ -8151,8 +8225,8 @@ function capSolid(p) {
   // it per triangle from the centroid, which is fragile on the rib flanks of a section this tall and thin)
   const B = new SolidBuilder();
   const ids = (r) => r.map((q) => B.vert(q));
-  const wall = (rA, rB, out) => { const a = ids(rA), b = ids(rB), n = a.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (out) B.t.push(a[i], a[j], b[j], a[i], b[j], b[i]); else B.t.push(a[i], b[j], a[j], a[i], b[i], b[j]); } };
-  const flat = (rO, rI, up) => { const o = ids(rO), q = ids(rI), n = o.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (up) B.t.push(o[i], o[j], q[j], o[i], q[j], q[i]); else B.t.push(o[i], q[j], o[j], o[i], q[i], q[j]); } };
+  const wall = (rA, rB, out) => { B.label(); const g = B.cur, a = ids(rA), b = ids(rB), n = a.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (out) B.t.push(a[i], a[j], b[j], a[i], b[j], b[i]); else B.t.push(a[i], b[j], a[j], a[i], b[i], b[j]); B.tg.push(g, g); } };
+  const flat = (rO, rI, up) => { B.label(); const g = B.cur, o = ids(rO), q = ids(rI), n = o.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (up) B.t.push(o[i], o[j], q[j], o[i], q[j], q[i]); else B.t.push(o[i], q[j], o[j], o[i], q[i], q[j]); B.tg.push(g, g); } };
   wall(Ob, Of, true);                     // outside
   flat(Ob, Km, false);                    // back face, 1 mm off the sleeve end (silicone bead between)
   wall(Km, K1, false);                    // lead-in chamfer
@@ -8233,22 +8307,29 @@ function toSTEP(B, name, fileName) {
     "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', ''].join('\n');
 }
 // a plain (stored, uncompressed) zip
-function makeZip(files) {
+async function makeZip(files) {
+  // deflate each file where the browser can (CompressionStream: Chrome, Edge, Firefox, Safari 16.4+), else store it.
+  // STEP files are text and shrink to about a fifth.
   const crcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   const crc = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = crcT[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const deflate = async (d) => {
+    if (typeof CompressionStream !== 'function') return null;
+    try { return new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); } catch { return null; }
+  };
   const enc = new TextEncoder(), parts = [], cent = [];
   let off = 0;
   for (const { name, data } of files) {
     const d = typeof data === 'string' ? enc.encode(data) : data, nm = enc.encode(name), c = crc(d);
+    const z = await deflate(d), method = z && z.length < d.length ? 8 : 0, body = method ? z : d;
     const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
-    lh.setUint32(14, c, true); lh.setUint32(18, d.length, true); lh.setUint32(22, d.length, true); lh.setUint16(26, nm.length, true);
-    parts.push(new Uint8Array(lh.buffer), nm, d);
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
+    lh.setUint32(14, c, true); lh.setUint32(18, body.length, true); lh.setUint32(22, d.length, true); lh.setUint16(26, nm.length, true);
+    parts.push(new Uint8Array(lh.buffer), nm, body);
     const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
-    ch.setUint32(16, c, true); ch.setUint32(20, d.length, true); ch.setUint32(24, d.length, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, method, true);
+    ch.setUint32(16, c, true); ch.setUint32(20, body.length, true); ch.setUint32(24, d.length, true); ch.setUint16(28, nm.length, true); ch.setUint32(42, off, true);
     cent.push(new Uint8Array(ch.buffer), nm);
-    off += 30 + nm.length + d.length;
+    off += 30 + nm.length + body.length;
   }
   const cs = cent.reduce((a, b) => a + b.length, 0), end = new DataView(new ArrayBuffer(22));
   end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cs, true); end.setUint32(16, off, true);
@@ -10463,7 +10544,7 @@ function buildExhaust() {
   const pipeGap = Math.round((H - (yA + r)) * 1000);
   const zT = S.z0 - 0.006 - (cfg.exhaust.transLen ?? 274) / 1000; // where the round run meets the printed transition
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
-  const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
+  const printMesh = (B, mat) => new THREE.Mesh(B.displayGeometry(), mat);
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
     shoe.userData.role = 'printW';
@@ -12323,7 +12404,7 @@ async function exportPrints(btn) {
       '  on the spigot end (crush ribs inside the socket give an even press fit).',
       'All three follow the planner\'s current settings: change the nook or the pipe there and download again.', '',
     ].join('\r\n') });
-    const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, makeZip(files));
+    const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, await makeZip(files));
     if (btn) btn.textContent = r === 'declined' ? 'Download cancelled' : 'Saved: STEP + STL in a zip';
   } catch (e) {
     if (btn) btn.textContent = 'Export failed: ' + e.message;

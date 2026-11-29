@@ -2822,7 +2822,7 @@ function buildExhaust() {
   const pipeGap = Math.round((H - (yA + r)) * 1000);
   const zT = S.z0 - 0.006 - (cfg.exhaust.transLen ?? 274) / 1000; // where the round run meets the printed transition
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
-  const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
+  const printMesh = (B, mat) => new THREE.Mesh(B.displayGeometry(), mat);
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
     shoe.userData.role = 'printW';
@@ -3729,7 +3729,7 @@ async function exportPrints(btn) {
       '  on the spigot end (crush ribs inside the socket give an even press fit).',
       'All three follow the planner\'s current settings: change the nook or the pipe there and download again.', '',
     ].join('\r\n') });
-    const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, makeZip(files));
+    const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, await makeZip(files));
     if (btn) btn.textContent = r === 'declined' ? 'Download cancelled' : 'Saved: STEP + STL in a zip';
   } catch (e) {
     if (btn) btn.textContent = 'Export failed: ' + e.message;

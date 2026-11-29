@@ -20,6 +20,16 @@
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --panel-w: 384px;
+  /* 3D highlight palette (read by the scene too, so the legend swatches and the materials always agree) */
+  --x-struct: #ff6a13;
+  --x-fix: #00a8f0;
+  --x-shut: #66717d;
+  --x-shut-a: 0.30;
+  --x-ghost: #3f454c;      /* the printed piece in x-ray: dark on the pale stage */
+  --x-ghost-a: 0.55;
+  --x-flow: #e0500f;
+  --x-ring: #0a72d6;
+  color-scheme: light;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -39,6 +49,12 @@
     --warn: #e0a238;
     --bad: #f0675b;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --x-shut: #8a96a3;
+    --x-shut-a: 0.22;
+    --x-ghost: #c4c0b4;
+    --x-ghost-a: 0.40;
+    --x-flow: #ff6a13;
+    --x-ring: #1f8fff;
     color-scheme: dark;
   }
 }
@@ -58,6 +74,12 @@
   --warn: #e0a238;
   --bad: #f0675b;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --x-shut: #8a96a3;
+  --x-shut-a: 0.22;
+  --x-ghost: #c4c0b4;
+  --x-ghost-a: 0.40;
+  --x-flow: #ff6a13;
+  --x-ring: #1f8fff;
   color-scheme: dark;
 }
 
@@ -86,7 +108,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 #gl { position: absolute; inset: 0; }
 #gl canvas { display: block; touch-action: none; }
-#labels { position: absolute; inset: 0; pointer-events: none; }
+#labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+/* the HUD and the dock stay above the 3D labels */
+.hud, .dock { z-index: 2; }
 
 .hud {
   position: absolute; left: 16px; top: 14px; right: 16px;
@@ -152,7 +176,7 @@ button.chip { cursor: pointer; }
 .views button:hover, .runbar button:hover { background: var(--accent-soft); }
 .views button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
 .runbar { align-items: center; gap: 8px; padding: 4px 10px 4px 4px; }
-.runbar input[type="range"] { width: 140px; }
+.runbar input[type="range"] { width: 140px; accent-color: var(--accent); }
 .runbar output { font: 500 12px var(--f-mono); min-width: 6ch; font-variant-numeric: tabular-nums; }
 .runbar button.primary { background: var(--accent); color: var(--accent-ink); }
 .runbar button.primary:hover { filter: brightness(1.06); background: var(--accent); }
@@ -178,7 +202,7 @@ button.chip { cursor: pointer; }
   white-space: nowrap;
 }
 .dim.accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.dim.soft { background: transparent; border-color: transparent; color: var(--muted); text-shadow: 0 0 3px var(--surface); }
+.dim.soft { background: color-mix(in srgb, var(--surface) 60%, transparent); border-color: transparent; color: var(--muted); }
 
 /* ---------- panel ---------- */
 #panel {
@@ -366,9 +390,11 @@ textarea {
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 #flowLegend small { flex-basis: 100%; color: var(--muted, #6b7178); font-size: 12px; line-height: 1.35; }
 .legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.legend .sw.struct { background: #ff6a13; }
-.legend .sw.fix { background: #00a8f0; }
-.legend .sw.shut { background: #8a96a3; opacity: 0.55; border: 1px solid #8a96a3; }
+.legend .sw.struct { background: var(--x-struct); }
+.legend .sw.flow { background: var(--x-flow); height: 3px; border-radius: 2px; }
+.legend .sw.ring { background: transparent; border: 2px solid var(--x-ring); border-radius: 50%; }
+.legend .sw.fix { background: var(--x-fix); }
+.legend .sw.shut { background: color-mix(in srgb, var(--x-shut) 55%, transparent); border: 1px solid var(--x-shut); }
 .dock { gap: 10px; }
 
 /* Outputs */
@@ -387,3 +413,5 @@ textarea {
 .vent-piece { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .vent-read { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6b7178); margin: 4px 0 8px; }
 .btn[aria-pressed=true] { background: var(--ink, #1c1d1f); color: var(--surface, #fff); border-color: var(--ink, #1c1d1f); }
+.btn.icon { padding: 5px 7px; line-height: 0; }
+.btn.icon svg { width: 17px; height: 17px; display: block; }

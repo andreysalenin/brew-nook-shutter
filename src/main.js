@@ -146,12 +146,12 @@ function defaults() {
   const full = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1500, front: true, back: true, ...extra });
   const fullB = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1200, front: true, back: true, ...extra });
   return {
-    v: 20,
+    v: 21,
     nook: { width: 1608, depth: 3130, height: 2665, fall: 50, crossFall: 10, ret: 130, retStep: 21, fenceToBrick: 1740, joists: [470, 930, 1380] },
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
     dump: { show: true, connect: 'tankB', outside: 'spout' },
-    exhaust: { route: 'pvc', shoeLen: 220, gap: 'auto', transLen: 274 },
+    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274 },
     shutter: { color: '#E4E2D5', boxColor: '#2B2C2C', railColor: '#2B2C2C', open: 50, slat: 'cw55', setback: 90, motor: 'right', drive: 'spring', uFinish: 'black', inside: false, mount: 'face', frame: 'alu', partyFix: false },
     racks: {
       green: {
@@ -343,7 +343,13 @@ function migrate(c) {
     const k = c.items.find((i) => i.id === 'kegsTop'); if (k && k.on === 'green:g3' && (k.along ?? 0) > 860) k.along = 860;
     c.v = 20;
   }
-  if (!c || typeof c !== 'object' || c.v !== 20) return d;
+  if (c && typeof c === 'object' && c.v === 20) {
+    // v20 -> v21: DN100 PVC is now the default run (it was DN150)
+    c = JSON.parse(JSON.stringify(c));
+    if (c.exhaust?.route === 'pvc') c.exhaust.route = 'pvc100';
+    c.v = 21;
+  }
+  if (!c || typeof c !== 'object' || c.v !== 21) return d;
   const merged = { ...d, ...c };
   for (const k of ['nook', 'door', 'drain', 'dump', 'exhaust', 'shutter', 'view']) merged[k] = { ...d[k], ...(c[k] || {}) };
   if (!MOUNTS[merged.shutter.mount]) merged.shutter.mount = 'wall';
@@ -3869,8 +3875,10 @@ async function exportSnapshot(btn) {
     const src = renderer.domElement, c = document.createElement('canvas');
     c.width = src.width; c.height = src.height;
     const g = c.getContext('2d');
-    g.fillStyle = getComputedStyle(document.querySelector('main') || document.body).backgroundColor || '#d8d6d0';
-    if (g.fillStyle === 'rgba(0, 0, 0, 0)' || g.fillStyle === '#000000') g.fillStyle = '#d8d6d0';
+    // the same backdrop as the stage behind the canvas, in the current theme
+    const cs = getComputedStyle(document.documentElement), bg = g.createLinearGradient(0, 0, 0, c.height);
+    bg.addColorStop(0, cs.getPropertyValue('--stage-top').trim() || '#f1f2f3'); bg.addColorStop(1, cs.getPropertyValue('--stage-bottom').trim() || '#c9ced2');
+    g.fillStyle = bg;
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(src, 0, 0);
     const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
@@ -4332,12 +4340,53 @@ function loop(now) {
   }
 }
 
+/* ---------- light / dark ----------
+   The page follows the system setting until the button is used; the choice is then kept in this browser. The 3D
+   highlight colours (x-ray pieces, flow line and sections, mounting highlights) come from CSS variables, so the
+   legend swatches and the materials always agree and each theme gets colours that read against its stage. */
+const THEME_KEY = 'brew-nook-theme';
+const sysDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function themeNow() { return document.documentElement.dataset.theme || (sysDark?.matches ? 'dark' : 'light'); }
+function applySceneTheme() {
+  const cs = getComputedStyle(document.documentElement), v = (k, d) => (cs.getPropertyValue(k) || '').trim() || d;
+  const col = (m, k, d) => { if (m) m.color.set(v(k, d)); };
+  col(MAT.ghostWhite, '--x-ghost', '#c9c5b8'); if (MAT.ghostWhite) MAT.ghostWhite.opacity = +v('--x-ghost-a', '0.45');
+  col(MAT.hlShutter, '--x-shut', '#8a96a3'); if (MAT.hlShutter) MAT.hlShutter.opacity = +v('--x-shut-a', '0.22');
+  col(MAT.flowLine, '--x-flow', '#ff6a13'); col(MAT.flowRing, '--x-ring', '#00a8f0');
+  for (const [m, k, d] of [[MAT.hlStruct, '--x-struct', '#ff6a13'], [MAT.hlFix, '--x-fix', '#00a8f0']]) if (m) { m.color.set(v(k, d)); m.emissive.set(v(k, d)); }
+  requestRender();
+}
+function updateThemeBtn() {
+  const b = document.getElementById('themeBtn');
+  if (!b) return;
+  const dark = themeNow() === 'dark', label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  b.setAttribute('aria-label', label); b.title = label;
+  // the icon shows the mode you'd switch to: a sun in dark mode, a moon in light mode
+  b.innerHTML = dark
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>';
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem(THEME_KEY, t); } catch { /* storage may be unavailable: the choice then lasts for this visit */ }
+  applySceneTheme(); updateThemeBtn();
+}
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch { saved = null; }
+  if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved;
+  sysDark?.addEventListener?.('change', () => { if (!document.documentElement.dataset.theme) { applySceneTheme(); updateThemeBtn(); } });
+  document.getElementById('themeBtn')?.addEventListener('click', () => setTheme(themeNow() === 'dark' ? 'light' : 'dark'));
+  applySceneTheme(); updateThemeBtn();
+}
+
 function start(data) {
   const fromHot = data && data.cfg;
   cfg = migrate(fromHot || loadSaved() || defaults());
   cfg.view.focus = null;
   makeTextures();
   makeMaterials();
+  initTheme();
   TC = createTriClamp(THREE, MAT);
   vctx = { MAT, labelTex, core, tc: TC, decal: (t, w, h) => decal(t, w, h, 0, 0, 0) };
   buildPanel();

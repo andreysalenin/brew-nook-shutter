@@ -30,6 +30,16 @@
   --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --panel-w: 384px;
+  /* 3D highlight palette (read by the scene too, so the legend swatches and the materials always agree) */
+  --x-struct: #ff6a13;
+  --x-fix: #00a8f0;
+  --x-shut: #66717d;
+  --x-shut-a: 0.30;
+  --x-ghost: #3f454c;      /* the printed piece in x-ray: dark on the pale stage */
+  --x-ghost-a: 0.55;
+  --x-flow: #e0500f;
+  --x-ring: #0a72d6;
+  color-scheme: light;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -49,6 +59,12 @@
     --warn: #e0a238;
     --bad: #f0675b;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --x-shut: #8a96a3;
+    --x-shut-a: 0.22;
+    --x-ghost: #c4c0b4;
+    --x-ghost-a: 0.40;
+    --x-flow: #ff6a13;
+    --x-ring: #1f8fff;
     color-scheme: dark;
   }
 }
@@ -68,6 +84,12 @@
   --warn: #e0a238;
   --bad: #f0675b;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --x-shut: #8a96a3;
+  --x-shut-a: 0.22;
+  --x-ghost: #c4c0b4;
+  --x-ghost-a: 0.40;
+  --x-flow: #ff6a13;
+  --x-ring: #1f8fff;
   color-scheme: dark;
 }
 
@@ -96,7 +118,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 #gl { position: absolute; inset: 0; }
 #gl canvas { display: block; touch-action: none; }
-#labels { position: absolute; inset: 0; pointer-events: none; }
+#labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+/* the HUD and the dock stay above the 3D labels */
+.hud, .dock { z-index: 2; }
 
 .hud {
   position: absolute; left: 16px; top: 14px; right: 16px;
@@ -162,7 +186,7 @@ button.chip { cursor: pointer; }
 .views button:hover, .runbar button:hover { background: var(--accent-soft); }
 .views button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
 .runbar { align-items: center; gap: 8px; padding: 4px 10px 4px 4px; }
-.runbar input[type="range"] { width: 140px; }
+.runbar input[type="range"] { width: 140px; accent-color: var(--accent); }
 .runbar output { font: 500 12px var(--f-mono); min-width: 6ch; font-variant-numeric: tabular-nums; }
 .runbar button.primary { background: var(--accent); color: var(--accent-ink); }
 .runbar button.primary:hover { filter: brightness(1.06); background: var(--accent); }
@@ -188,7 +212,7 @@ button.chip { cursor: pointer; }
   white-space: nowrap;
 }
 .dim.accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.dim.soft { background: transparent; border-color: transparent; color: var(--muted); text-shadow: 0 0 3px var(--surface); }
+.dim.soft { background: color-mix(in srgb, var(--surface) 60%, transparent); border-color: transparent; color: var(--muted); }
 
 /* ---------- panel ---------- */
 #panel {
@@ -376,9 +400,11 @@ textarea {
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 #flowLegend small { flex-basis: 100%; color: var(--muted, #6b7178); font-size: 12px; line-height: 1.35; }
 .legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
-.legend .sw.struct { background: #ff6a13; }
-.legend .sw.fix { background: #00a8f0; }
-.legend .sw.shut { background: #8a96a3; opacity: 0.55; border: 1px solid #8a96a3; }
+.legend .sw.struct { background: var(--x-struct); }
+.legend .sw.flow { background: var(--x-flow); height: 3px; border-radius: 2px; }
+.legend .sw.ring { background: transparent; border: 2px solid var(--x-ring); border-radius: 50%; }
+.legend .sw.fix { background: var(--x-fix); }
+.legend .sw.shut { background: color-mix(in srgb, var(--x-shut) 55%, transparent); border: 1px solid var(--x-shut); }
 .dock { gap: 10px; }
 
 /* Outputs */
@@ -397,6 +423,8 @@ textarea {
 .vent-piece { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .vent-read { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6b7178); margin: 4px 0 8px; }
 .btn[aria-pressed=true] { background: var(--ink, #1c1d1f); color: var(--surface, #fff); border-color: var(--ink, #1c1d1f); }
+.btn.icon { padding: 5px 7px; line-height: 0; }
+.btn.icon svg { width: 17px; height: 17px; display: block; }
 
 </style>
 <script type="importmap">
@@ -421,8 +449,8 @@ textarea {
       <div class="chips" id="chips"></div>
       <div class="legend" id="flowLegend" hidden>
         <b data-k="name"></b>
-        <span><i class="sw struct"></i>Flow path (centre line)</span>
-        <span><i class="sw fix"></i>Sections across it, area held smooth</span>
+        <span><i class="sw flow"></i>Flow path (centre line)</span>
+        <span><i class="sw ring"></i>Sections across it, area held smooth</span>
         <small data-k="stats"></small>
       </div>
       <div class="legend" id="mountLegend" hidden>
@@ -450,6 +478,7 @@ textarea {
         <small>All sizes in millimetres</small>
       </div>
       <div class="head-btns">
+        <button type="button" class="btn icon" id="themeBtn" aria-label="Switch to dark mode" title="Switch to dark mode"></button>
         <button type="button" class="btn" id="outputsBtn">Outputs</button>
         <button type="button" class="btn" id="panelToggle" aria-expanded="false">Controls</button>
       </div>
@@ -4925,12 +4954,12 @@ function defaults() {
   const full = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1500, front: true, back: true, ...extra });
   const fullB = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1200, front: true, back: true, ...extra });
   return {
-    v: 20,
+    v: 21,
     nook: { width: 1608, depth: 3130, height: 2665, fall: 50, crossFall: 10, ret: 130, retStep: 21, fenceToBrick: 1740, joists: [470, 930, 1380] },
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
     dump: { show: true, connect: 'tankB', outside: 'spout' },
-    exhaust: { route: 'pvc', shoeLen: 220, gap: 'auto', transLen: 274 },
+    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274 },
     shutter: { color: '#E4E2D5', boxColor: '#2B2C2C', railColor: '#2B2C2C', open: 50, slat: 'cw55', setback: 90, motor: 'right', drive: 'spring', uFinish: 'black', inside: false, mount: 'face', frame: 'alu', partyFix: false },
     racks: {
       green: {
@@ -5122,7 +5151,13 @@ function migrate(c) {
     const k = c.items.find((i) => i.id === 'kegsTop'); if (k && k.on === 'green:g3' && (k.along ?? 0) > 860) k.along = 860;
     c.v = 20;
   }
-  if (!c || typeof c !== 'object' || c.v !== 20) return d;
+  if (c && typeof c === 'object' && c.v === 20) {
+    // v20 -> v21: DN100 PVC is now the default run (it was DN150)
+    c = JSON.parse(JSON.stringify(c));
+    if (c.exhaust?.route === 'pvc') c.exhaust.route = 'pvc100';
+    c.v = 21;
+  }
+  if (!c || typeof c !== 'object' || c.v !== 21) return d;
   const merged = { ...d, ...c };
   for (const k of ['nook', 'door', 'drain', 'dump', 'exhaust', 'shutter', 'view']) merged[k] = { ...d[k], ...(c[k] || {}) };
   if (!MOUNTS[merged.shutter.mount]) merged.shutter.mount = 'wall';
@@ -11191,8 +11226,10 @@ async function exportSnapshot(btn) {
     const src = renderer.domElement, c = document.createElement('canvas');
     c.width = src.width; c.height = src.height;
     const g = c.getContext('2d');
-    g.fillStyle = getComputedStyle(document.querySelector('main') || document.body).backgroundColor || '#d8d6d0';
-    if (g.fillStyle === 'rgba(0, 0, 0, 0)' || g.fillStyle === '#000000') g.fillStyle = '#d8d6d0';
+    // the same backdrop as the stage behind the canvas, in the current theme
+    const cs = getComputedStyle(document.documentElement), bg = g.createLinearGradient(0, 0, 0, c.height);
+    bg.addColorStop(0, cs.getPropertyValue('--stage-top').trim() || '#f1f2f3'); bg.addColorStop(1, cs.getPropertyValue('--stage-bottom').trim() || '#c9ced2');
+    g.fillStyle = bg;
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(src, 0, 0);
     const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
@@ -11654,12 +11691,53 @@ function loop(now) {
   }
 }
 
+/* ---------- light / dark ----------
+   The page follows the system setting until the button is used; the choice is then kept in this browser. The 3D
+   highlight colours (x-ray pieces, flow line and sections, mounting highlights) come from CSS variables, so the
+   legend swatches and the materials always agree and each theme gets colours that read against its stage. */
+const THEME_KEY = 'brew-nook-theme';
+const sysDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function themeNow() { return document.documentElement.dataset.theme || (sysDark?.matches ? 'dark' : 'light'); }
+function applySceneTheme() {
+  const cs = getComputedStyle(document.documentElement), v = (k, d) => (cs.getPropertyValue(k) || '').trim() || d;
+  const col = (m, k, d) => { if (m) m.color.set(v(k, d)); };
+  col(MAT.ghostWhite, '--x-ghost', '#c9c5b8'); if (MAT.ghostWhite) MAT.ghostWhite.opacity = +v('--x-ghost-a', '0.45');
+  col(MAT.hlShutter, '--x-shut', '#8a96a3'); if (MAT.hlShutter) MAT.hlShutter.opacity = +v('--x-shut-a', '0.22');
+  col(MAT.flowLine, '--x-flow', '#ff6a13'); col(MAT.flowRing, '--x-ring', '#00a8f0');
+  for (const [m, k, d] of [[MAT.hlStruct, '--x-struct', '#ff6a13'], [MAT.hlFix, '--x-fix', '#00a8f0']]) if (m) { m.color.set(v(k, d)); m.emissive.set(v(k, d)); }
+  requestRender();
+}
+function updateThemeBtn() {
+  const b = document.getElementById('themeBtn');
+  if (!b) return;
+  const dark = themeNow() === 'dark', label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  b.setAttribute('aria-label', label); b.title = label;
+  // the icon shows the mode you'd switch to: a sun in dark mode, a moon in light mode
+  b.innerHTML = dark
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>';
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem(THEME_KEY, t); } catch { /* storage may be unavailable: the choice then lasts for this visit */ }
+  applySceneTheme(); updateThemeBtn();
+}
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch { saved = null; }
+  if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved;
+  sysDark?.addEventListener?.('change', () => { if (!document.documentElement.dataset.theme) { applySceneTheme(); updateThemeBtn(); } });
+  document.getElementById('themeBtn')?.addEventListener('click', () => setTheme(themeNow() === 'dark' ? 'light' : 'dark'));
+  applySceneTheme(); updateThemeBtn();
+}
+
 function start(data) {
   const fromHot = data && data.cfg;
   cfg = migrate(fromHot || loadSaved() || defaults());
   cfg.view.focus = null;
   makeTextures();
   makeMaterials();
+  initTheme();
   TC = createTriClamp(THREE, MAT);
   vctx = { MAT, labelTex, core, tc: TC, decal: (t, w, h) => decal(t, w, h, 0, 0, 0) };
   buildPanel();

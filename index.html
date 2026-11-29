@@ -394,6 +394,9 @@ textarea {
 .out-more summary { cursor: pointer; font-size: 13px; }
 .out-more textarea { width: 100%; min-height: 70px; margin-top: 6px; }
 .sec { scroll-margin-top: 72px; }
+.vent-piece { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.vent-read { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6b7178); margin: 4px 0 8px; }
+.btn[aria-pressed=true] { background: var(--ink, #1c1d1f); color: var(--surface, #fff); border-color: var(--ink, #1c1d1f); }
 
 </style>
 <script type="importmap">
@@ -4927,7 +4930,7 @@ function defaults() {
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
     dump: { show: true, connect: 'tankB', outside: 'spout' },
-    exhaust: { route: 'pvc' },
+    exhaust: { route: 'pvc', shoeLen: 220, gap: 'auto', transLen: 274 },
     shutter: { color: '#E4E2D5', boxColor: '#2B2C2C', railColor: '#2B2C2C', open: 50, slat: 'cw55', setback: 90, motor: 'right', drive: 'spring', uFinish: 'black', inside: false, mount: 'face', frame: 'alu', partyFix: false },
     racks: {
       green: {
@@ -5646,7 +5649,7 @@ function applyHighlight() {
     const r = roleOf(o);
     if (focus) {
       const mine = (focus === 'white' && r === 'printW') || (focus === 'black' && r === 'printB');
-      if (mine) { o.material = focus === 'white' ? MAT.ghostWhite : MAT.ghostBlack; o.castShadow = false; }
+      if (mine) { o.material = MAT.ghostWhite; o.castShadow = false; }
       else if (r === 'outlineW') o.material = dimmed(o.userData.origMat);
       else if (r === 'printW' || r === 'printB' || r === 'pipe') { o.material = MAT.hlShutter; o.castShadow = false; }
       else { o.material = dimmed(o.userData.origMat); o.castShadow = false; }
@@ -8100,7 +8103,7 @@ function buildExhaust() {
   const xr = W - r - 0.013;                 // run centreline, 13 mm off the brick
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const zE = zv + EXH.shoeLen;
+  const zE = zv + (cfg.exhaust.shoeLen ?? 220) / 1000;
   const rIn = pvc ? r + 0.0003 : 0.0715;     // socket bore round the PVC, or the spigot bore for the flex
   const riPipe = pvc ? r - 0.0032 : 0.0715;  // DWV PVC bore (3.2 mm wall assumed)
   const pmode = pvc ? 'socket' : 'spigot';
@@ -8109,10 +8112,13 @@ function buildExhaust() {
   // the run 2 mm at a time until the turn keeps a 4 mm inside radius
   const mkShoe = (yA) => shoeSolid({ H, xv, zv, xe: xr, ye: yA - Math.max(0, zE - zv) * EXH.fall, zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05, round: true });
   const yA0 = H - 0.008 - r - 0.004;
-  let yA = yA0, shoeB = mkShoe(yA);
-  for (let k = 0; k < 40 && !shoeB.flow.summary.hardOK; k++) { yA -= 0.002; shoeB = mkShoe(yA); }
+  let yA, shoeB;
+  if (cfg.exhaust.gap === 'auto' || cfg.exhaust.gap == null) {
+    yA = yA0; shoeB = mkShoe(yA);
+    for (let k = 0; k < 40 && !shoeB.flow.summary.hardOK; k++) { yA -= 0.002; shoeB = mkShoe(yA); }
+  } else { yA = H - cfg.exhaust.gap / 1000 - r; shoeB = mkShoe(yA); }
   const pipeGap = Math.round((H - (yA + r)) * 1000);
-  const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
+  const zT = S.z0 - 0.006 - (cfg.exhaust.transLen ?? 274) / 1000; // where the round run meets the printed transition
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
@@ -8178,7 +8184,7 @@ function buildExhaust() {
     mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf) / 2);
     tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
   }
-  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap };
+  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S } };
   // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
   for (const [B, key] of [[shoeB, 'white'], [trB, 'black']]) {
     const fg = new THREE.Group();
@@ -8595,7 +8601,7 @@ function flush() {
   if (heavy || d.has('dump')) buildDump();
   if (heavy || d.has('exhaust')) buildExhaust();
   if (heavy || d.has('dims')) { buildDims(); runChecks(); updateChips(); updateShutterReadout(); }
-  if (heavy || d.has('dims') || d.has('exhaust') || d.has('shutter')) updateOutputs();
+  if (heavy || d.has('dims') || d.has('exhaust') || d.has('shutter')) { updateOutputs(); updateVent(); }
   if (heavy || d.has('dims') || d.has('dump') || d.has('exhaust') || d.has('mode')) applyHighlight();
   save();
   requestRender();
@@ -9970,6 +9976,27 @@ function buildPanel() {
   ]));
 
   // Nook
+  {
+    const ex = cfg.exhaust, re = () => schedule('exhaust', 'dims');
+    const gapAuto = checkbox('vGapAuto', 'Auto: as high as the white piece can turn the air', () => ex.gap === 'auto', (v) => { ex.gap = v ? 'auto' : (exhaustPrints?.pipeGap ?? 24); re(); syncers.forEach((f) => f()); });
+    root.append(section('vent', 'Vent', 'bathroom exhaust to outside', false, [
+      h('p', { class: 'note' }, 'The ceiling vent is a bathroom exhaust (Ø150 duct, fan upstairs). It is ducted along the ceiling and brick corner and out through a sleeve in the top of the brick-side leg (mount C only).'),
+      selRow('exRoute', 'Run', [['pvc', 'DN150 PVC pipe (Ø160)'], ['pvc100', 'DN100 PVC pipe (Ø110)'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => ex.route, (v) => { ex.route = v; schedule('shutter', 'exhaust', 'dims'); buildModeButtons(); }),
+      numRow('vGap', 'Pipe top below ceiling', { min: 12, max: 60, step: 1, get: () => (ex.gap === 'auto' ? (exhaustPrints?.pipeGap ?? 12) : ex.gap), set: (v) => { ex.gap = v; re(); syncers.forEach((f) => f()); } }),
+      h('div', { class: 'checks' }, gapAuto),
+      h('div', { class: 'vent-piece' },
+        h('div', { class: 'item-top' }, h('b', {}, 'White piece'), h('small', {}, 'ceiling shoe, print 1')),
+        numRow('vShoeLen', 'Run length it may use', { min: 160, max: 400, step: 5, get: () => ex.shoeLen, set: (v) => { ex.shoeLen = v; re(); } }),
+        h('div', { class: 'vent-read', id: 'ventReadW' }),
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', 'data-focus': 'white', onclick: () => toggleFocus('white') }, 'X-ray it'))),
+      h('div', { class: 'vent-piece' },
+        h('div', { class: 'item-top' }, h('b', {}, 'Black piece'), h('small', {}, 'slot transition, print 2')),
+        numRow('vTransLen', 'Run length it may use', { min: 180, max: 400, step: 5, get: () => ex.transLen, set: (v) => { ex.transLen = v; re(); } }),
+        h('div', { class: 'vent-read', id: 'ventReadB' }),
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', 'data-focus': 'black', onclick: () => toggleFocus('black') }, 'X-ray it'))),
+      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Print files → Outputs')),
+    ]));
+  }
   root.append(section('nook', 'Nook', 'walls, slab, door, drain', false, [
     numRow('nW', 'Weatherboard to brick', { min: 1200, max: 2600, step: 1, get: () => cfg.nook.width, set: (v) => { cfg.nook.width = v; schedule('room'); } }),
     numRow('nD', 'Covered depth', { min: 2000, max: 4500, step: 5, get: () => cfg.nook.depth, set: (v) => { cfg.nook.depth = v; schedule('room'); } }),
@@ -10005,12 +10032,6 @@ function buildPanel() {
       selRow('dumpTo', 'Inner end', [['tankB', 'Clamped to Unitank B'], ['tankA', 'Clamped to Unitank A'], ['parked', 'Capped, parked on the floor']], () => cfg.dump.connect, (v) => { cfg.dump.connect = v; schedule('dump'); }),
       selRow('dumpOut', 'Outside', [['spout', 'Spool + elbow to the drain'], ['cap', 'Capped']], () => cfg.dump.outside, (v) => { cfg.dump.outside = v; schedule('dump'); }),
     ),
-    h('div', { class: 'item' },
-      h('div', { class: 'item-top' }, h('b', {}, 'Bathroom exhaust'), h('small', {}, 'Ø150 from the ceiling vent')),
-      selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['pvc100', 'DN100 PVC pipe (Ø110), slimmer'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); buildModeButtons(); }),
-      h('p', { class: 'note' }, 'A white printed shoe at the ceiling turns it towards the brick; a black printed transition takes it through a sleeve in the top of the brick-side leg (option C only), out a printed cowl.'),
-      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Print files → Outputs')),
-    ),
     h('div', { class: 'items', id: 'itemsList' }),
   ]));
   renderItems();
@@ -10028,7 +10049,7 @@ function buildPanel() {
   ]));
   updateShutterReadout();
   updateOutputs();
-  requestAnimationFrame(() => requestAnimationFrame(() => updateOutputs()));
+  requestAnimationFrame(() => requestAnimationFrame(() => { updateOutputs(); updateVent(); }));
 }
 
 /* ---------- Outputs: everything you can take away ---------- */
@@ -10313,16 +10334,36 @@ function stepTween(now) {
   if (k >= 1) tween = null;
   requestRender();
 }
+function toggleFocus(k) {
+  const on = cfg.view.focus !== k;
+  cfg.view.focus = on ? k : null;
+  if (on) { cfg.view.mountMode = false; goView(k === 'white' ? 'exhaust' : 'slot'); }
+  schedule('mode');
+}
+function updateVent() {
+  const P = exhaustPrints;
+  const put = (id, B, extra) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (!P || !B) { el.replaceChildren(h('span', {}, exhaustOn() ? '' : 'Choose a ducted run with mount C.')); return; }
+    const f = B.flow.summary, m = solidMM(B), e = [0, 1, 2].map((k) => Math.round(Math.max(...m.v.map((v) => v[k])))), n0 = (v) => Math.round(v).toLocaleString('en-AU');
+    el.replaceChildren(...[
+      `${e[2]} long × ${e[0]} wide × ${e[1]} tall, ${Math.round(B.check().volume * 1e6)} cm³`,
+      `Flow path ${n0(f.length)} mm; section ${n0(f.areaIn)} → ${n0(f.areaOut)} mm²`,
+      `Tightest bend ${f.minRoverD.toFixed(2)} × section depth; ${f.floorFalls ? 'floor falls all the way' : 'floor does not fall all the way'}`,
+      ...(extra || []),
+    ].map((t) => h('span', {}, t)));
+  };
+  put('ventReadW', P?.shoe, P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`] : []);
+  put('ventReadB', P?.transition);
+  if (P && cfg.exhaust.gap === 'auto') for (const id of ['vGap', 'vGap-n']) { const el = document.getElementById(id); if (el) el.value = P.pipeGap; }
+}
 function buildModeButtons() {
   const bar = document.getElementById('modes');
   bar.replaceChildren(h('button', { type: 'button', 'data-mountmode': '', 'aria-pressed': String(!!cfg.view.mountMode), title: 'Fade everything except brackets, posts and fixings',
     onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; cfg.view.focus = null; schedule('mode'); } }, 'Mounting'),
     ...(exhaustOn() ? [['white', 'White piece', 'exhaust', 'X-ray the white printed shoe at the ceiling vent, with its flow path and sections'], ['black', 'Black piece', 'slot', 'X-ray the black printed transition at the leg, with its flow path and sections']].map(([k, label, view, title]) =>
-      h('button', { type: 'button', 'data-focus': k, 'aria-pressed': String(cfg.view.focus === k), title, onclick: () => {
-        const on = cfg.view.focus !== k;
-        cfg.view.focus = on ? k : null; if (on) { cfg.view.mountMode = false; goView(view); }
-        schedule('mode');
-      } }, label)) : []));
+      h('button', { type: 'button', 'data-focus': k, 'aria-pressed': String(cfg.view.focus === k), title, onclick: () => toggleFocus(k) }, label)) : []));
 }
 function buildViewButtons() {
   const nav = document.getElementById('views');
@@ -10518,7 +10559,7 @@ function start(data) {
   resize();
   goView('overview', true);
   requestAnimationFrame(loop);
-  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), setShoeLen: (v) => { EXH.shoeLen = v; }, updateOutputs: () => updateOutputs(), setDrop: (v) => { EXH.minDrop = v; }, issues, goView, schedule, renderer, scene, camera, controls };
+  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), setShoeLen: (v) => { cfg.exhaust.shoeLen = Math.round(v * 1000); }, updateOutputs: () => updateOutputs(), setDrop: (v) => { EXH.minDrop = v; }, issues, goView, schedule, renderer, scene, camera, controls };
 }
 
 window.claude?.hot?.snapshot?.(() => ({ cfg }));

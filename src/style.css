@@ -384,3 +384,6 @@ textarea {
 .out-more summary { cursor: pointer; font-size: 13px; }
 .out-more textarea { width: 100%; min-height: 70px; margin-top: 6px; }
 .sec { scroll-margin-top: 72px; }
+.vent-piece { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.vent-read { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6b7178); margin: 4px 0 8px; }
+.btn[aria-pressed=true] { background: var(--ink, #1c1d1f); color: var(--surface, #fff); border-color: var(--ink, #1c1d1f); }

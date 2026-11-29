@@ -341,7 +341,7 @@ function ringsFromModel(model, M, N, phase) {
    only as far as the bend needs, with its area easing from the duct's to the pipe's. Ends in a socket with a stop
    for the PVC, or a spigot for the flex. */
 function shoeSolid(p) {
-  if (p.model) { const D = ringsFromModel(p.model, 96, 96, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
+  if (p.model) { const D = ringsFromModel(p.model, 96, 96, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
   const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
   const N = 96, M = 96;
   const P0 = [xv, H - tf, zv];
@@ -427,7 +427,7 @@ function assembleShoe(p, D, centreAt, extra) {
    exponent 2 → 10) with its area easing from the pipe's to the slot's. Then a flange that stops on the sleeve end
    and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
-  if (p.model) { const D = ringsFromModel(p.model, 80, RR_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
+  if (p.model) { const D = ringsFromModel(p.model, 80, RR_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model, ...(Number.isFinite(p.model.metrics?.minRoverD) ? { minRoverD: p.model.metrics.minRoverD } : {}) }); }
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
   const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;

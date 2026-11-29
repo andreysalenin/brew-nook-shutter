@@ -3,6 +3,7 @@
    Units: metres, world axes (x across towards the brick, y up, z forward along the run).
 
    slotTransitionModel(p) -> { ok, why, L, at(u), wall(u), ring(u, N, outer, phase), metrics, rows, design, notes }
+   (p.topFree: let the top wall dip once, section 6)
 
    The user's rule: a wall never gives back an extreme it has reached, and walls run as straight as the ends allow.
    So the model is built from the four walls of the bore, and the centre line and the section follow from them.
@@ -36,6 +37,15 @@
    The design constants (y0, r1x, r2x and the split of WY's ramps) are searched at construction: straightness first,
    then the Idelchik bend loss, under every hard constraint (inside >= 4 mm, a b n area monotone, walls monotone,
    nothing past zF0). Only if nothing passes at rhoMax is the cap relaxed (1.8, 2.0, 2.4); else ok:false.
+   6. TOP FREE (p.topFree, default false; false gives exactly the walls above). The centre's vertical move gets its own
+      schedule WC on [c0, c1]; WY keeps the depth, the brick side and the wall taper, on [h0, 1]. With the centre moving
+      ahead of the depth, the vertical S-bend is made while the section is still shallow, and the top dips and recovers
+      (one smooth dip, checked inner and outer); the floor still falls all the way at <= rhoMax x its mean rate, and the
+      brick and room sides are as above. WC = WY gives the v2 design back, so the search starts there; the free top is
+      kept only if it passes the same dense check and lowers the loss (penalized bend + friction + diffusion).
+   7. DIFFUSION (metrics, both modes): where the area grows, Idelchik's expansion coefficient 3.2 tan^1.25(theta) on the
+      widest local divergence of any wall from the centre line, in his (1 - A_in/A_out)^2 form, applied locally (an
+      estimate; bs_phiExp). DN150 and flex contract all the way (zero); DN100 grows 2.6 % with its 50 x 200 slot.
    ============================================================================================= */
 
 function bs_sm5(x) { if (x <= 0) return 0; if (x >= 1) return 1; return x * x * x * (x * (6 * x - 15) + 10); }
@@ -64,13 +74,13 @@ const bs_RII1 = bs_RL.L1 / bs_RJ;   // int_0^1 int_0^t R
 // smooth trapezoid schedule on [v0, 1], ramps r1, r2 (fractions of the window): the rate W' ramps up on R, holds, ramps
 // down on R; W is straight in the middle and C3 (its curvature W'' is a C2 trapezoid-in-a-trapezoid).
 // o.W, o.W1 = W', o.W2 = W'', o.IW = int_0^v W
-function bs_trap(v0, r1, r2) {
-  const L = 1 - v0, J1 = 1 - (r1 + r2) / 2, xe = 1 - r2, Ke = r1 * r1 * bs_RII1 + (xe * xe) / 2 - (r1 * xe) / 2, K1 = Ke + J1 * r2 - r2 * r2 * bs_RII1;
+function bs_trap(v0, r1, r2, v1 = 1) {   // window [v0, v1] (v1 = 1 but for the top-free centre schedule)
+  const L = v1 - v0, J1 = 1 - (r1 + r2) / 2, xe = 1 - r2, Ke = r1 * r1 * bs_RII1 + (xe * xe) / 2 - (r1 * xe) / 2, K1 = Ke + J1 * r2 - r2 * r2 * bs_RII1;
   const rr = {};
   const f = (v, o) => {
     const x = (v - v0) / L;
     if (x <= 0) { o.W = 0; o.W1 = 0; o.W2 = 0; o.IW = 0; return o; }
-    if (x >= 1) { o.W = 1; o.W1 = 0; o.W2 = 0; o.IW = (L * K1) / J1 + (v - 1); return o; }
+    if (x >= 1) { o.W = 1; o.W1 = 0; o.W2 = 0; o.IW = (L * K1) / J1 + (v - v1); return o; }
     let J, k, k1, K;
     if (x < r1) { bs_ramp(x / r1, rr); J = r1 * rr.IR; k = rr.R; k1 = rr.R1 / r1; K = r1 * r1 * rr.IIR; }
     else if (x <= xe) { J = x - r1 / 2; k = 1; k1 = 0; K = r1 * r1 * bs_RII1 + (x * x) / 2 - (r1 * x) / 2; }
@@ -117,24 +127,41 @@ function bs_support(A, B, m, p, q) {
   return s > 0 ? Math.pow(s, 1 / m) : 0;
 }
 // perimeter of the superellipse (for the hydraulic diameter), 24 chords per quadrant (~0.1 %)
-function bs_perimeter(a, b, n) {
+function bs_perimeter(a, b, n, NC = 24) {
   let P = 0, px = a, py = 0;
-  for (let k = 1; k <= 24; k++) {
-    const f = (k / 24) * (Math.PI / 2), x = a * Math.pow(Math.cos(f), 2 / n), y = b * Math.pow(Math.sin(f), 2 / n);
+  for (let k = 1; k <= NC; k++) {
+    const f = (k / NC) * (Math.PI / 2), x = a * Math.pow(Math.cos(f), 2 / n), y = b * Math.pow(Math.sin(f), 2 / n);
     P += Math.hypot(x - px, y - py); px = x; py = y;
   }
   return 4 * P;
 }
-function bs_routeSpec(route) {   // r: pipe outer radius, r0: bore radius at the joint, gap: default pipe top below the ceiling (set by the white piece)
-  if (route === 'pvc') return { r: 0.080, r0: 0.0768, socket: true, gap: 0.016, beta: 0, label: 'DN150 PVC' };
-  if (route === 'pvc100') return { r: 0.055, r0: 0.0518, socket: true, gap: 0.028, beta: 0, label: 'DN100 PVC' };
-  if (route === 'flex') return { r: 0.100, r0: 0.0715, socket: false, gap: 0.012, beta: 0.15, label: '150 flex on a spigot' };
+// r: pipe outer radius, r0: bore radius at the joint, gap: default pipe top below the ceiling (set by the white piece),
+// slot: the default outlet section (the spigot bore: the sleeve's clear opening less 1 mm fitting clearance and 2 mm walls):
+// 50 x 240 sleeve for DN150 and flex, 50 x 200 for DN100 (sized to the pipe; same top, so its centre is 20 mm higher)
+function bs_routeSpec(route) {
+  const slot240 = { xc: 1.571, yc: 2.473, a: 0.0225, b: 0.1175, n: 10 };
+  if (route === 'pvc') return { r: 0.080, r0: 0.0768, socket: true, gap: 0.016, beta: 0, label: 'DN150 PVC', slot: slot240 };
+  if (route === 'pvc100') return { r: 0.055, r0: 0.0518, socket: true, gap: 0.028, beta: 0, label: 'DN100 PVC', slot: { xc: 1.571, yc: 2.493, a: 0.0225, b: 0.0975, n: 10 } };
+  if (route === 'flex') return { r: 0.100, r0: 0.0715, socket: false, gap: 0.012, beta: 0.15, label: '150 flex on a spigot', slot: slot240 };
   return null;
 }
 // Idelchik's R/D factor for a smooth bend (his B1 / 0.21): (R/D)^-0.5 above R/D = 1, (R/D)^-2.5 below
 function bs_bendB(rd) { return rd >= 1 ? 1 / Math.sqrt(rd) : Math.pow(rd, -2.5); }
 // C1 smooth positive part (x for x >= d, 0 for x <= -d)
 function bs_pos(x, d) { return x >= d ? x : x <= -d ? 0 : ((x + d) * (x + d)) / (4 * d); }
+// DIFFUSION (an estimate). Idelchik's expansion coefficient of a diffuser of half-angle th: phi = 3.2 tan^1.25 th
+// (circular section, stated for total angles below 40 deg), capped at 1.2 (his wide-angle values, a little above a sudden
+// expansion). The loss of a diffuser is phi (1 - A_in/A_out)^2 inlet dynamic pressures; it is applied locally,
+// d zeta = phi(th(s)) d[(1 - A_a/A(s))^2] (A1/A_a)^2 slot dynamic pressures over each stretch where the area grows (A_a its
+// start), which integrates to Idelchik's whole-diffuser value when th is constant. Friction is counted separately.
+function bs_phiExp(th) { return th > 0 ? Math.min(1.2, 3.2 * Math.pow(Math.tan(Math.min(th, 1.2)), 1.25)) : 0; }
+// largest give-back of a sequence from a single dip (falls to its lowest point, then rises): 0 for a monotone or V-shaped run
+function bs_dipGiveBack(w) {
+  let m = 0; for (let k = 1; k < w.length; k++) if (w[k] < w[m]) m = k;
+  let e = 0, ext = w[0]; for (let k = 0; k <= m; k++) { ext = Math.min(ext, w[k]); e = Math.max(e, w[k] - ext); }
+  ext = w[m]; for (let k = m; k < w.length; k++) { ext = Math.max(ext, w[k]); e = Math.max(e, ext - w[k]); }
+  return e;
+}
 
 function slotTransitionModel(p) {
   const tStart0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -146,8 +173,8 @@ function slotTransitionModel(p) {
   if (!RS) return fail(`unknown route '${route}' (use 'pvc', 'pvc100' or 'flex')`);
   if (!(Lb > 0.05)) return fail(`Lb = ${Lb} is too short to model`);
   const gap = p.gap ?? RS.gap;
-  // slot section at the outlet: the 49 x 239 spigot outline less 2 mm spigot walls (tSp = 0.002)
-  const xc1 = slot.xc ?? 1.571, yc1 = slot.yc ?? 2.473, a1 = slot.a ?? 0.0225, b1 = slot.b ?? 0.1175, n1 = slot.n ?? 10;
+  // slot section at the outlet: the spigot outline (49 x 239, or 49 x 199 for DN100) less 2 mm spigot walls (tSp = 0.002)
+  const SD = RS.slot, xc1 = slot.xc ?? SD.xc, yc1 = slot.yc ?? SD.yc, a1 = slot.a ?? SD.a, b1 = slot.b ?? SD.b, n1 = slot.n ?? SD.n;
   const r = RS.r, r0 = RS.r0, n0 = 2;
   const t1 = p.t ?? 0.002;                                                  // duct wall at the flange (= spigot wall)
   const tStart = RS.socket ? (r + 0.0003) + 0.003 - r0 : 0.003;           // so the outer at u = 0 is rSock + 3 mm (PVC)
@@ -182,27 +209,30 @@ function slotTransitionModel(p) {
   // ---- one design: schedules, walls, flow line, frame, section (closed form at any v) ----
   const makeDesign = (P) => {
     const X = bs_trap(P.x0, P.r1x, P.r2x), Y = bs_trap(P.y0, P.r1y, P.r2y), ex = {}, ey = {}, fd = {};
-    X(1, ex); Y(1, ey);
-    const E1 = lam * (phi / 2) + (1 - lam) * (1 - ey.IW);
+    // top-free (P.tf): the centre's vertical move runs on its own schedule WC on [c0, c1]; WY then carries only the depth,
+    // the brick side and the wall taper. Without it WC is WY itself (the v2 walls, arithmetic unchanged)
+    const tf = !!P.tf, CS = tf ? bs_trap(P.c0, P.r1c, P.r2c, P.c1) : null, ec = tf ? {} : ey;
+    X(1, ex); Y(1, ey); if (tf) CS(1, ec);
+    const E1 = lam * (phi / 2) + (1 - lam) * (1 - ec.IW);
     const dcy = yc1 - yT + fl * E1;
     // geometry at v into o (scalars only): schedules, walls, C, C', C'', frame, curvature, hx, hy, hx', hy', tau
     const geo = (v, o) => {
-      X(v, ex); Y(v, ey);
-      const WYe = ey.W, WYe1 = ey.W1, WYe2 = ey.W2;
+      X(v, ex); Y(v, ey); if (tf) CS(v, ec);
+      const WYe = ey.W, WYe1 = ey.W1, WYe2 = ey.W2, WC = ec.W, WC1 = ec.W1, WC2 = ec.W2;
       const WB = beta * ex.W + (1 - beta) * WYe, WB1 = beta * ex.W1 + (1 - beta) * WYe1, WB2 = beta * ex.W2 + (1 - beta) * WYe2;
       let G, G1, G2;
       if (v < phi) { FD(v / phi, fd); G = v - phi * fd.IW; G1 = 1 - fd.W; G2 = -fd.W1 / phi; } else { G = phi / 2; G1 = 0; G2 = 0; }
-      const E = lam * G + (1 - lam) * (v - ey.IW), E_1 = lam * G1 + (1 - lam) * (1 - WYe), E_2 = lam * G2 - (1 - lam) * WYe1;
+      const E = lam * G + (1 - lam) * (v - ec.IW), E_1 = lam * G1 + (1 - lam) * (1 - WC), E_2 = lam * G2 - (1 - lam) * WC1;
       // hold the round bore exactly round (radius r0) under the pipe's fall and any sideways tilt: the y half-extent of a
       // disc of radius r0 normal to T = (x', -fl E', Lb) is r0 / sqrt(1 + (fl E')^2 / (Lb^2 + x'^2))
       o.x = xr + (dXb * WB + dXr * ex.W) / 2; o.x1 = (dXb * WB1 + dXr * ex.W1) / 2; o.x2 = (dXb * WB2 + dXr * ex.W2) / 2;
-      o.y = yT - fl * E + dcy * WYe; o.y1 = -fl * E_1 + dcy * WYe1; o.y2 = -fl * E_2 + dcy * WYe2;
+      o.y = yT - fl * E + dcy * WC; o.y1 = -fl * E_1 + dcy * WC1; o.y2 = -fl * E_2 + dcy * WC2;
       o.z = zT + Lb * v;
       o.hx = r0 + (dXb * WB - dXr * ex.W) / 2; o.hx1 = (dXb * WB1 - dXr * ex.W1) / 2;
       const fe = fl * E_1, fe1 = fl * E_2, g2 = Lb * Lb + o.x1 * o.x1, Qh = (fe * fe) / g2, Qh1 = (2 * fe * fe1) / g2 - (Qh * 2 * o.x1 * o.x2) / g2;
       const hh = r0 / Math.sqrt(1 + Qh), hh1 = -0.5 * hh * (Qh1 / (1 + Qh));
       o.hy = hh + (b1 - r0) * ((1 - kap) * WYe + kap * ex.W); o.hy1 = hh1 + (b1 - r0) * ((1 - kap) * WYe1 + kap * ex.W1);
-      o.tau = tau0 + dtau * WYe; o.taux = taux0 + dtaux * WYe; o.WX = ex.W; o.WYe = WYe;
+      o.tau = tau0 + dtau * WYe; o.taux = taux0 + dtaux * WYe; o.WX = ex.W; o.WYe = WYe; o.WC = WC;
       const s2 = o.x1 * o.x1 + o.y1 * o.y1 + Lb * Lb, sp = Math.sqrt(s2), Tx = o.x1 / sp, Ty = o.y1 / sp, Tz = Lb / sp;
       const dd = (o.x2 * Tx + o.y2 * Ty) / s2;
       o.Kx = o.x2 / s2 - dd * Tx; o.Ky = o.y2 / s2 - dd * Ty; o.Kz = -dd * Tz;
@@ -261,6 +291,9 @@ function slotTransitionModel(p) {
   // at check-only stations where the ramps start; the outlet end is checked exactly (endViol). Every inner wall and the
   // exact outer pair are monotone by construction; the other outer pair carries the section-tilt ripple, which is measured.
   const marg = { inside: 0.0002, outer: 0.00002, z: 0, eps: 0.01 };
+  // the inner walls' divergence from the centre line (world y-z / x-z projections; > 0 diverging): top, floor, brick, room
+  const bs_divMax = (o) => { const cy = Math.atan(o.y1 / Lb), cx = Math.atan(o.x1 / Lb);
+    return Math.max(Math.atan((o.y1 + o.hy1) / Lb) - cy, cy - Math.atan((o.y1 - o.hy1) / Lb), Math.atan((o.x1 + o.hx1) / Lb) - cx, cx - Math.atan((o.x1 - o.hx1) / Lb)); };
   const extraV = [];
   const sgnA = Math.sign(A1 - A0);
   const sg1 = muX < 0.5 ? Math.sign(dXbo) : Math.sign(dYto) || 1, sg2 = muX < 0.5 ? 1 : -1;   // room side always rises, floor always falls
@@ -287,9 +320,14 @@ function slotTransitionModel(p) {
     }
     return s * 0.01;
   };
+  // top-free designs: the floor keeps v2's rule (falls, peak rate <= rhoUsed x its mean, 1 % slack for the fall's fade);
+  // the top may make one dip (checked inner and outer), and the objective adds the diffusion estimate and friction
+  const dYf = Yf1 - Yf0;
   const evalDesign = (P, M) => {
-    const Dz = makeDesign(P), rule = shapeRule(Dz.geo, M), o = {};
+    const Dz = makeDesign(P), rule = shapeRule(Dz.geo, M), o = {}, tf = !!P.tf;
     let viol = endViol(P), zeta = 0, minRD = Infinity, pA = 0, xbE = 0, xrE = 0, excB = 0, excR = 0;
+    let diff = 0, zfr = 0, Aa = 0, inD = false, phP = 0;
+    const topI = tf ? new Float64Array(M + 1) : null, topO = tf ? new Float64Array(M + 1) : null, flO = tf ? new Float64Array(M + 1) : null, fCap = rhoUsed * 1.01 * Math.abs(dYf);
     if (!contraction && rule.budget > dLK * 0.97) viol += (rule.budget - dLK * 0.97) * 0.1;
     for (let i = 0; i <= M; i++) {
       const v = i / M; Dz.geo(v, o); Dz.section(o, rule.lnK(o, v), false);
@@ -304,7 +342,20 @@ function slotTransitionModel(p) {
       if (i < M && o.z + ao * Math.abs(o.Wz) + bo * Math.abs(o.Hz) > zF0 - marg.z) { const zm = o.z + bs_support(ao, bo, o.m, o.Wz, o.Hz); if (zm > zF0 - marg.z) viol += zm - zF0 + marg.z; }
       viol += shapeViol(o, v, P);
       if (i && (o.A - pA) * sgnA < 0) viol += (Math.abs(o.A - pA) / A0) * 0.05;
+      if (tf) {
+        // (with the y pair exact, the outer top and floor are y +/- (hy + tau))
+        const fr = o.y1 - o.hy1, hyo = muX > 0 ? bs_support(ao, bo, o.m, o.Wy, o.Hy) : o.hy + o.tau;
+        if (fr > 0) viol += fr * 0.01; else if (-fr > fCap) viol += (-fr - fCap) * 0.01;
+        topI[i] = o.y + o.hy; topO[i] = o.y + hyo; flO[i] = o.y - hyo;
+        if (!contraction) {   // (a contraction's area only falls: no diffusion)
+          const ph = bs_phiExp(bs_divMax(o));
+          if (i && o.A > pA) { if (!inD) { Aa = pA; inD = true; } diff += 0.5 * (ph + phP) * ((1 - Aa / o.A) ** 2 - (1 - Aa / pA) ** 2) * (A1 / Aa) ** 2; } else inD = false;
+          phP = ph;
+        }
+        if (i % 4 === 0) zfr += 0.02 * (bs_perimeter(o.a, o.b, o.n, 6) / (4 * o.A)) * (A1 / o.A) * (A1 / o.A) * ((4 * o.sp) / M) * ((i === 0 || i === M) ? 0.5 : 1);
+      }
       pA = o.A;
+      if (tf && muX >= 0.5) continue;   // (top and floor outer are measured below)
       // the outer pair that is not exact: measured give-back (x pair: brick | room; y pair: top | floor)
       let w1, w2;
       if (muX < 0.5) { w1 = o.x + ao * o.rho; w2 = o.x - ao * o.rho; }
@@ -318,7 +369,13 @@ function slotTransitionModel(p) {
       Dz.geo(v, o); viol += shapeViol(o, v, P);
     }
     viol += Math.max(0, excB - marg.outer) + Math.max(0, excR - marg.outer);
-    return { J: viol > 0 ? 100 + 1e4 * viol : zeta, viol, zeta, minRD };
+    if (tf) {
+      const gbF = (() => { let ext = flO[0], e = 0; for (const x of flO) { ext = Math.min(ext, x); e = Math.max(e, x - ext); } return e; })();
+      viol += Math.max(0, bs_dipGiveBack(topI) - marg.outer) + Math.max(0, bs_dipGiveBack(topO) - marg.outer) + Math.max(0, gbF - marg.outer);
+      for (const v of [P.c0 + 0.004, P.c0 + 0.01, P.c0 + 0.02, P.c1 - 0.01, P.c1 - 0.004]) { if (v > 0 && v < 1) { Dz.geo(v, o); viol += shapeViol(o, v, P); } }
+    }
+    const loss = tf ? zeta + diff + zfr : zeta;
+    return { J: viol > 0 ? 100 + 1e4 * viol : loss, viol, zeta, minRD, diff, zfr };
   };
 
   // ---- design space: x0 | y0 via d; room-side ramps r1x, r2x; the other walls' ramps fill their linearity cap,
@@ -338,20 +395,20 @@ function slotTransitionModel(p) {
   let evals = 0;
   const trial = (q, M) => { const P = clampP(q); if (P.capX < 0.1 || P.capY < 0.1) return { J: 1e9, viol: 1, P }; evals++; return { ...evalDesign(P, M), P }; };
   const KEYS = ['d', 'r1x', 'r2x', 'sy'], SCALE = { d: 0.6, r1x: 1, r2x: 1, sy: 1.5 };
-  const refine = (best, M, step0, stepMin, sweeps = 4) => {
+  const refine = (best, M, step0, stepMin, sweeps = 4, keys = KEYS, tr = trial) => {
     for (let step = step0; step > stepMin * 0.999; step *= 0.5) {
       let moved = true, guard = 0;
       while (moved && guard++ < sweeps) {
         moved = false;
-        for (const k of KEYS) for (const s of [1, -1]) {
-          const e = trial({ ...best.P, [k]: best.P[k] + s * step * SCALE[k] }, M);
+        for (const k of keys) for (const s of [1, -1]) {
+          const e = tr({ ...best.P, [k]: best.P[k] + s * step * SCALE[k] }, M);
           if (e.J < best.J - 1e-12) { best = e; moved = true; }
         }
       }
     }
     return best;
   };
-  const search = () => {
+  const searchCoarse = () => {
     const grid = contraction
       ? { d: [0.03, 0.08, 0.13], r1x: [0.17, 0.27], r2x: [0.1, 0.24], sy: [0.42, 0.58] }
       : { d: [0, 0.04], r1x: [0.13, 0.22], r2x: [0.35, 0.55], sy: [0.32, 0.45, 0.58] };
@@ -365,10 +422,45 @@ function slotTransitionModel(p) {
       for (let i = 0; i < (p.thorough || 300); i++) { const e = trial({ d: 0.25 * rnd(), r1x: 0.05 + 0.45 * rnd(), r2x: 0.05 + 0.65 * rnd(), sy: 0.15 + 0.7 * rnd() }, 24); if (e.J < best.J) best = e; }
       best = refine(best, 24, 0.04, 0.02, 3);
     }
-    return refine({ ...trial(best.P, 40), P: best.P }, 40, 0.012, 0.006, 3);
+    return best;
+  };
+  const searchFine = (best) => refine({ ...trial(best.P, 40), P: best.P }, 40, 0.012, 0.006, 3);
+  // ---- top-free designs (p.topFree): the centre's vertical move WC on [c0, c1] (c0 = y0, ramps rc split sc) and the depth,
+  // brick side and wall taper WY on [h0, 1], h0 = c0 + hd (1 - c0), at the straightness cap. hd = 0, c1 = 1, sc = sy,
+  // rc = WY's ramps give back the v2 design exactly; the search starts there ----
+  const clampTF = (q) => {
+    const B = clampP(q), c0 = B.y0, hd = Math.min(0.6, Math.max(0, q.hd ?? 0)), h0 = c0 + hd * (1 - c0);
+    const c1 = Math.min(1, Math.max(c0 + 0.25, q.c1 ?? 1)), capY = Math.min(0.96, 2 * (1 - 1 / (rhoUsed * (1 - h0))));
+    let sc = Math.min(0.85, Math.max(0.15, q.sc ?? B.sy)), rc = Math.min(0.96, Math.max(0.1, q.rc ?? B.r1y + B.r2y));
+    if (p.topFree === 'straight') { sc = B.sy; rc = capY; return { ...B, tf: true, hd: 0, c0, c1: 1, sc, rc, r1c: rc * sc, r2c: rc * (1 - sc), y0: c0, r1y: capY * B.sy, r2y: capY * (1 - B.sy), capY }; }
+    return { ...B, tf: true, hd, c0, c1, sc, rc, r1c: rc * sc, r2c: rc * (1 - sc), y0: h0, r1y: capY * B.sy, r2y: capY * (1 - B.sy), capY };
+  };
+  const tfCache = new Map();
+  const trialTF = (q, M) => { const P = clampTF(q); if (P.capX < 0.1 || P.capY < 0.1) return { J: 1e9, viol: 1, P };
+    const key = `${M}|${extraV.length}|${marg.inside}|${marg.z}|${marg.outer}|${rhoUsed}|${KEYS_TF.map((k) => P[k]).join('|')}`, c = tfCache.get(key);
+    if (c) return c;
+    evals++; const e = { ...evalDesign(P, M), P }; tfCache.set(key, e); return e; };
+  const KEYS_TF = ['d', 'r1x', 'r2x', 'sy', 'hd', 'c1', 'sc', 'rc'];
+  Object.assign(SCALE, { hd: 1, c1: 1.5, sc: 1.5, rc: 1.5 });
+  const seedTF = (P2) => ({ d: P2.d, r1x: P2.r1x, r2x: P2.r2x, sy: P2.sy, hd: 0, c1: 1, sc: P2.sy, rc: P2.r1y + P2.r2y });
+  const searchTF = (P2, J2) => {
+    const s0 = seedTF(P2), cand = [trialTF(s0, 24)];
+    if (p.topFree === 'straight') { const r24 = refine(cand[0], 24, 0.05, 0.025, 3, KEYS, trialTF); return refine({ ...trialTF(r24.P, 40), P: r24.P }, 40, 0.012, 0.006, 3, KEYS, trialTF); }
+    // the centre moving ahead of the depth: an earlier centre ramp (sc), a later depth (hd), a centre done before the outlet
+    // (c1); wider when the v2 walls found nothing feasible here (the free top may still)
+    const wide = cand[0].viol > 0;
+    for (const c1 of wide ? [1, 0.8, 0.6] : [1, 0.85]) for (const hd of wide ? [0, 0.15, 0.3] : [0, 0.15]) for (const sc of [s0.sc, s0.sc - 0.12]) for (const rc of wide ? [s0.rc, 0.5] : [s0.rc])
+      if (c1 < 1 || hd > 0 || sc !== s0.sc || rc !== s0.rc) cand.push(trialTF({ ...s0, c1, hd, sc, rc }, 24));
+    cand.sort((x, y) => x.J - y.J);
+    let best = null;
+    // (more effort where the straight-top design bends tightly: there the free top gains most)
+    const EF = J2.minRD < 0.8 ? [0.025, 0.006, 3, 2] : [0.05, 0.012, 2, 2];
+    for (const c of cand.slice(0, wide ? 2 : 1)) { const e = refine(c, 24, 0.05, wide ? 0.025 : EF[0], EF[2], KEYS_TF, trialTF); if (!best || e.J < best.J) best = e; }
+    const b40 = trialTF(best.P, 40);
+    return refine(b40.J <= J2.J ? b40 : J2, 40, 0.012, wide ? 0.006 : EF[1], wide ? 3 : EF[3], KEYS_TF, trialTF);
   };
   const fixed = ['d', 'r1x', 'r2x', 'r1y', 'r2y'].every((k) => p.design && typeof p.design[k] === 'number');
-  let best = fixed ? { P: clampP(p.design), viol: 0 } : null;   // otherwise searched below, together with the dense check
+  let best = fixed ? { P: p.design.tf ? clampTF(p.design) : clampP(p.design), viol: 0 } : null;   // otherwise searched below, together with the dense check
 
   // ---- a complete model for a design: arc-length table, shape table, public functions, dense metrics ----
   const build = (P) => {
@@ -423,7 +515,7 @@ function slotTransitionModel(p) {
     const WL = { Xb: [], Xr: [], Yt: [], Yf: [], Xbo: [], Xro: [], Yto: [], Yfo: [] };
     let zeta = 0, zf = 0, turn = 0, roll = 0, maxRoll = 0, maxTwist = 0, maxCone = -Infinity, minCone = Infinity, maxWallA = 0, maxWallB = 0, maxAspRate = 0, prev = null;
     let minT = Infinity, maxT = -Infinity;
-    const badV = [];
+    const badV = [], Ast = new Float64Array(NM + 1), Cst = [];
     for (let i = 0; i <= NM; i++) {
       const u = i / NM, q = at(u), tw = q.t, ao = q.a + tw, bo = q.b + tw, A = Math.exp(q.lnK) * q.a * q.b, wEnd = (i === 0 || i === NM) ? 0.5 : 1;
       minT = Math.min(minT, tw); maxT = Math.max(maxT, tw);
@@ -443,6 +535,7 @@ function slotTransitionModel(p) {
       maxXo = Math.max(maxXo, xo); maxTop = Math.max(maxTop, top); maxZo = Math.max(maxZo, zo);
       WL.Xb.push(q.C[0] + hxi); WL.Xr.push(q.C[0] - hxi); WL.Yt.push(q.C[1] + hyi); WL.Yf.push(floor);
       WL.Xbo.push(xo); WL.Xro.push(q.C[0] - hxo); WL.Yto.push(top); WL.Yfo.push(q.C[1] - hyo);
+      Ast[i] = A; Cst.push(q.C);
       if (prev) {
         if (floor > prev.floor + 1e-12) floorRise = Math.max(floorRise, floor - prev.floor);
         const bad = [(q.a - prev.a) * Math.sign(a1 - r0) < -1e-12, (q.b - prev.b) * Math.sign(b1 - r0) < -1e-12, (q.n - prev.n) * Math.sign(n1 - n0) < -1e-12, (A - prev.A) * sgnA < -1e-12 * A];
@@ -473,6 +566,25 @@ function slotTransitionModel(p) {
         for (let i = 0; i <= NS; i++) { dev = Math.max(dev, Math.abs(w[i] - w[0] - dw * (i / NS))); if (i) pk = Math.max(pk, Math.abs(w[i] - w[i - 1]) * NS); }
         lin[k] = { travel_mm: +(dw * 1000).toFixed(1), peakRate: Math.abs(dw) > 0.002 ? +(pk / Math.abs(dw)).toFixed(2) : null, chordDev_pct: Math.abs(dw) > 0.002 ? +((100 * dev) / Math.abs(dw)).toFixed(1) : null };
       } }
+    // diffusion estimate (bs_phiExp): where the area grows, on the largest divergence of any inner wall from the centre line
+    // (and, for comparison, on the equivalent cone's half-angle); the walls' divergence angles in slowing flow are reported
+    const dfz = { wall: 0, cone: 0, slowFrac: 0, top: null, floor: null, brickSide: null, roomSide: null, cone_deg: null, topAny: -Infinity };
+    { let inD = false, Aa = 0, phW = 0, phC = 0;
+      const mx = (k, x) => { dfz[k] = dfz[k] === null ? x : Math.max(dfz[k], x); };
+      for (let i = 1; i <= NM; i++) {
+        const c = Cst[i], cp = Cst[i - 1], dz = c[2] - cp[2], cy = Math.atan2(c[1] - cp[1], dz), cx = Math.atan2(c[0] - cp[0], dz);
+        const th = [Math.atan2(WL.Yt[i] - WL.Yt[i - 1], dz) - cy, cy - Math.atan2(WL.Yf[i] - WL.Yf[i - 1], dz), Math.atan2(WL.Xb[i] - WL.Xb[i - 1], dz) - cx, cx - Math.atan2(WL.Xr[i] - WL.Xr[i - 1], dz)];
+        const thc = Math.atan((Math.sqrt(Ast[i] / Math.PI) - Math.sqrt(Ast[i - 1] / Math.PI)) / ds), pw = bs_phiExp(Math.max(...th)), pc = bs_phiExp(thc);
+        dfz.topAny = Math.max(dfz.topAny, th[0] * deg);
+        if (Ast[i] > Ast[i - 1]) {
+          if (!inD) { Aa = Ast[i - 1]; inD = true; phW = pw; phC = pc; }
+          const dF = ((1 - Aa / Ast[i]) ** 2 - (1 - Aa / Ast[i - 1]) ** 2) * (A1 / Aa) ** 2;
+          dfz.wall += 0.5 * (pw + phW) * dF; dfz.cone += 0.5 * (pc + phC) * dF; dfz.slowFrac += 1 / NM;
+          mx('top', th[0] * deg); mx('floor', th[1] * deg); mx('brickSide', th[2] * deg); mx('roomSide', th[3] * deg); mx('cone_deg', thc * deg);
+        } else inD = false;
+        phW = pw; phC = pc;
+      } }
+    const dipOf = (w) => Math.max(0, Math.min(w[0], w[w.length - 1]) - Math.min(...w)) * 1000;
     const metrics = {
       areaIn: A0 * 1e6, areaOut: A1 * 1e6, minInside_mm: minInside * 1000, minRoverD: minRD, uMinRoverD: uMinRD, minRoverDMainBends: minRDmain,
       floorFalls: floorRise === 0, monotoneA: monoA, monotoneB: monoB, monotoneN: monoN, monotoneArea: monoArea,
@@ -485,25 +597,56 @@ function slotTransitionModel(p) {
       wallTravel_mm: { top: lin.Yt.travel_mm, brickSide: lin.Xb.travel_mm, roomSide: lin.Xr.travel_mm, floor: lin.Yf.travel_mm },
       wallLinearity: { top: lin.Yt, brickSide: lin.Xb, roomSide: lin.Xr, floor: lin.Yf },
       wallThickness_mm: { min: minT * 1000, max: maxT * 1000, inlet: tStart * 1000, outlet: t1 * 1000 },
+      diffusionLoss: dfz.wall, diffusionLossCone: dfz.cone, totalLoss: zeta + zf + dfz.wall, slowingFlowFraction: dfz.slowFrac,
+      maxDivergenceSlowingDeg: { top: dfz.top, floor: dfz.floor, brickSide: dfz.brickSide, roomSide: dfz.roomSide, equivalentCone: dfz.cone_deg },
+      maxTopDivergenceDeg: dfz.topAny, topDip_mm: { inner: dipOf(WL.Yt), outer: dipOf(WL.Yto) },
+      topSingleExcursion_mm: { inner: bs_dipGiveBack(WL.Yt) * 1000, outer: bs_dipGiveBack(WL.Yto) * 1000 }, topFree: !!P.tf,
     };
     // a dense scan of the closed-form derivatives (geometry only, 1200 points): a falls and, for a contraction, a b falls
     // (so n and the area are monotone) everywhere, not just at the metric stations
     { const g = {}, NG = 1200; let bad = false;
       for (let i = 1; i < NG; i++) { const v = i / NG; Dz.geo(v, g);
-        const badHere = g.la1 > 1e-12 || (contraction && g.D1 > 1e-12);
+        const badHere = g.la1 > 1e-12 || (contraction && g.D1 > 1e-12) || (!!P.tf && (g.lb1 < -1e-12 || g.y1 - g.hy1 > 1e-12));
         if (badHere) { bad = true; if (badV.length < 6 && (!badV.length || v - badV[badV.length - 1] > 0.01)) badV.push(v); } }
       if (bad) { if (contraction) { monoN = false; metrics.monotoneN = false; } else { monoA = false; metrics.monotoneA = false; } } }
-    const exc = Math.max(...Object.values(metrics.wallExcursion_mm), ...Object.values(metrics.outerWallExcursion_mm));
+    // top-free: the top's single dip is checked in place of its monotonicity; the floor's straightness is checked too
+    const WE = metrics.wallExcursion_mm, WO = metrics.outerWallExcursion_mm;
+    const exc = P.tf ? Math.max(WE.brickSide, WE.roomSide, WE.floor, WO.brickSide, WO.roomSide, WO.floor, metrics.topSingleExcursion_mm.inner, metrics.topSingleExcursion_mm.outer)
+      : Math.max(...Object.values(metrics.wallExcursion_mm), ...Object.values(metrics.outerWallExcursion_mm));
     const fails = {
       inside: minInside < insideMin ? insideMin - minInside : 0, brick: Math.max(0, maxXo - brickLim), ceil: Math.max(0, maxTop - ceilLim),
       z: maxZo > zF0 + 1e-12 ? maxZo - zF0 : 0, floor: floorRise, walls: exc > 0.05 ? exc : 0,
       shape: monoA && monoB && monoN && monoArea ? 0 : 1, budget: !contraction && rule.budget > dLK ? rule.budget - dLK : 0,
+      straight: P.tf && lin.Yf.peakRate > rhoUsed * 1.01 + 0.005 ? lin.Yf.peakRate - rhoUsed : 0,
     };
-    fails.badV = badV; fails.any = !!(fails.inside || fails.brick || fails.ceil || fails.z || fails.floor || fails.walls || fails.shape || fails.budget);
+    fails.badV = badV; fails.any = !!(fails.inside || fails.brick || fails.ceil || fails.z || fails.floor || fails.walls || fails.shape || fails.budget || fails.straight);
     return { L, at, wall, ring, vOfU, uOfV, wallsV, metrics, rows, fails, P, rho: rhoUsed };
   };
 
-  let Mb;
+  let Mb, tfInfo = null;
+  // top-free at one cap, from that cap's v2 design: search, dense check with the same feedback, and the better of the two
+  // by the full loss (penalized bend + diffusion + friction, 40 stations), the v2 design kept unless the free top is lower
+  const resetMarg = () => { extraV.length = 0; marg.inside = 0.0002; marg.z = 0; marg.outer = 0.00002; };
+  const topFreeAt = (P2) => {
+    const J2 = trialTF(seedTF(P2), 40);
+    let bt = searchTF(P2, J2), Mt = bt.viol > 0 ? null : build(bt.P);
+    for (let attempt = 0; Mt && attempt < 3 && Mt.fails.any; attempt++) {
+      const fl2 = Mt.fails;
+      extraV.push(...fl2.badV.flatMap((v) => [v - 0.004, v, v + 0.004]));
+      if (fl2.inside) marg.inside += 1.5 * fl2.inside + 0.0002;
+      if (fl2.z) marg.z += 1.5 * fl2.z + 0.00005;
+      if (fl2.walls) marg.outer = Math.max(0, marg.outer - 0.00001);
+      const b48 = trialTF(bt.P, 48), s48 = b48.viol > 0 ? trialTF(seedTF(P2), 48) : b48;   // (or again from the v2 design)
+      bt = refine(s48.J < b48.J ? s48 : b48, 48, 0.02, 0.005, 3, KEYS_TF, trialTF);
+      Mt = bt.viol > 0 ? null : build(bt.P);
+    }
+    const tOK = !!Mt && !Mt.fails.any, useT = tOK && (J2.viol > 0 || bt.J < J2.J * 0.998);
+    const fk = Mt ? Object.keys(Mt.fails).filter((k) => k !== 'badV' && k !== 'any' && Mt.fails[k]) : [];
+    tfInfo = { lossV2Design: J2.viol > 0 ? null : J2.J, lossTopFree: tOK ? bt.J : null, topFreeDesignPassed: tOK, used: useT,
+      ...(tOK ? {} : { failed: Mt ? fk.join(', ') : 'no feasible top-free design in the search' }) };
+    resetMarg();
+    return useT ? Mt : null;
+  };
   if (fixed) Mb = build(best.P);
   else {
     // straightness first: the walls' peak rate is held to rhoMax; only if no design passes the dense check there is the
@@ -512,8 +655,13 @@ function slotTransitionModel(p) {
     let keep = null;
     for (const cap of caps) {
       rhoUsed = cap; extraV.length = 0; marg.inside = 0.0002; marg.z = 0; marg.outer = 0.00002;
-      best = search(); Mb = build(best.P);
-      for (let attempt = 0; attempt < 3 && Mb.fails.any && best.viol === 0; attempt++) {
+      // (top-free: tried first, from this cap's coarse v2 design; the v2 design is finished and built only if the free top
+      // is not better)
+      best = searchCoarse();
+      const Mt = p.topFree ? topFreeAt(best.P) : null;
+      if (!Mt) best = searchFine(best);
+      Mb = Mt || build(best.P);
+      for (let attempt = 0; !Mt && attempt < 3 && Mb.fails.any && best.viol === 0; attempt++) {
         // the trial stations missed something between them: check there too, widen that margin, search again nearby
         const fl2 = Mb.fails;
         extraV.push(...fl2.badV.flatMap((v) => [v - 0.004, v, v + 0.004]));
@@ -535,14 +683,15 @@ function slotTransitionModel(p) {
   // ---- verdict ----
   const why = [];
   if (zF0 > zMax + 1e-9) why.push(`outlet plane zF0 = ${zF0.toFixed(4)} is beyond ${zMax} (the flange would reach the steel post at z = 3.094): use zT = ${(zMax - Lb).toFixed(3)} for Lb = ${Lb}`);
-  if (fails.inside) why.push(`inside of a bend only ${metrics.minInside_mm.toFixed(1)} mm (need 4): Lb = ${Lb} is too short for this offset with straight walls`);
+  if (fails.inside) why.push(`inside of a bend only ${metrics.minInside_mm.toFixed(1)} mm (need 4): Lb = ${Lb} is too short for this offset with straight walls${p.topFree ? ' (even with the top free)' : ''}`);
   if (fails.brick) why.push(`outer wall ${(fails.brick * 1000).toFixed(1)} mm past the brick limit`);
   if (fails.ceil) why.push(`outer wall ${(fails.ceil * 1000).toFixed(1)} mm above the ceiling limit`);
   if (fails.z) why.push(`body reaches ${(fails.z * 1000).toFixed(2)} mm beyond the outlet plane`);
   if (fails.floor) why.push(`floor rises by ${(fails.floor * 1000).toFixed(3)} mm somewhere (condensate would pool)`);
-  if (fails.walls) why.push(`a wall goes back on itself by ${fails.walls.toFixed(3)} mm (limit 0.05)`);
+  if (fails.walls) why.push(`a wall goes back on itself by ${fails.walls.toFixed(3)} mm (limit 0.05${P.tf ? '; beyond the top\'s one dip' : ''})`);
+  if (fails.straight) why.push(`the floor runs ${(fails.straight + rhoUsed).toFixed(2)} x its mean rate (cap ${rhoUsed})`);
   if (fails.budget) why.push(`the section's a b falls by more than the corner-squaring can make up, so the area cannot keep growing`);
-  if (fails.shape) why.push(`no straight-walled design keeps a, b, n and the area monotone here (${['a', 'b', 'n', 'area'].filter((k, i) => ![metrics.monotoneA, metrics.monotoneB, metrics.monotoneN, metrics.monotoneArea][i]).join(', ')} not monotone)`);
+  if (fails.shape) why.push(`no straight-walled design${p.topFree ? ' (even with the top free)' : ''} keeps a, b, n and the area monotone here (${['a', 'b', 'n', 'area'].filter((k, i) => ![metrics.monotoneA, metrics.monotoneB, metrics.monotoneN, metrics.monotoneArea][i]).join(', ')} not monotone)`);
   const ok = why.length === 0;
 
   // ---- what the slot costs: areas, velocities, the spigot wall ----
@@ -555,11 +704,17 @@ function slotTransitionModel(p) {
   if (A1 < A0) notes.push(`the slot (${(A1 * 1e6).toFixed(0)} mm2) is the bottleneck: ${(A0 / A1).toFixed(2)}x the pipe's velocity, ${((A0 / A1) ** 2).toFixed(2)}x its dynamic pressure; the exit loss (1 slot dynamic pressure, more with the cowl) outweighs everything inside this part (bend ${metrics.bendLoss.toFixed(3)}, friction ${metrics.frictionLoss.toFixed(3)})`);
   else notes.push(`the DN100 bore (${(A0 * 1e6).toFixed(0)} mm2) is the bottleneck, not the slot (${(A1 * 1e6).toFixed(0)} mm2): this part is a mild diffuser (equivalent half-angle <= ${metrics.maxConeHalfAngleDeg.toFixed(1)} deg)`);
   notes.push(`2 mm spigot walls leave ${(A1 * 1e6).toFixed(0)} mm2 of the ${(slotArea(0) * 1e6).toFixed(0)} mm2 inside the ${(spA * 2000).toFixed(0)} x ${(spB * 2000).toFixed(0)} spigot outline (3 mm walls left ${(slotArea(0.003) * 1e6).toFixed(0)} mm2)`);
-  notes.push(`walls: room side on a ${P.x0 > 0 ? `[${P.x0.toFixed(3)}, 1] ` : ''}schedule with ramps ${P.r1x.toFixed(3)}/${P.r2x.toFixed(3)}; brick side, top, floor and the wall taper ${P.y0 > 0 ? `wait until v = ${P.y0.toFixed(3)} (the room side leads, so the section shrinks before it deepens) and ` : ''}ramp ${P.r1y.toFixed(3)}/${P.r2y.toFixed(3)}; peak wall rate <= ${rhoUsed} x mean${rhoUsed > rhoMax ? ` (relaxed from ${rhoMax}: nothing straighter is feasible here)` : ''}${fixed ? '; fixed by the caller' : `; ${evals} trial designs`}`);
+  if (P.tf) notes.push(`walls (top free): room side on a ${P.x0 > 0 ? `[${P.x0.toFixed(3)}, 1] ` : ''}schedule with ramps ${P.r1x.toFixed(3)}/${P.r2x.toFixed(3)}; the centre's vertical move on [${P.c0.toFixed(3)}, ${P.c1.toFixed(3)}] with ramps ${P.r1c.toFixed(3)}/${P.r2c.toFixed(3)}, ahead of the depth, brick side and wall taper on [${P.y0.toFixed(3)}, 1] with ramps ${P.r1y.toFixed(3)}/${P.r2y.toFixed(3)}; so the top dips ${metrics.topDip_mm.inner.toFixed(1)} mm and recovers (one smooth dip), while the floor still falls all the way at <= ${rhoUsed} x its mean rate; ${evals} trial designs`);
+  else notes.push(`walls: room side on a ${P.x0 > 0 ? `[${P.x0.toFixed(3)}, 1] ` : ''}schedule with ramps ${P.r1x.toFixed(3)}/${P.r2x.toFixed(3)}; brick side, top, floor and the wall taper ${P.y0 > 0 ? `wait until v = ${P.y0.toFixed(3)} (the room side leads, so the section shrinks before it deepens) and ` : ''}ramp ${P.r1y.toFixed(3)}/${P.r2y.toFixed(3)}; peak wall rate <= ${rhoUsed} x mean${rhoUsed > rhoMax ? ` (relaxed from ${rhoMax}: nothing straighter is feasible here)` : ''}${fixed ? '; fixed by the caller' : `; ${evals} trial designs`}`);
   if (lam > 0 && dTopRaw >= -0.005) notes.push(`the slot top is ${dTopRaw >= 0 ? `${(dTopRaw * 1000).toFixed(1)} mm above` : `only ${(-dTopRaw * 1000).toFixed(1)} mm below`} the pipe's top, so the pipe's 1 deg fall is levelled in the first ${(lf * 1000).toFixed(0)} mm (the top dips ${(Math.max(0, fall * lf / 2 - r0 * (1 - c0)) * 1000).toFixed(3)} mm there, inherited from the pipe)`);
+  if (p.topFree && tfInfo) {
+    if (P.tf) notes.push(`top free: loss objective (bend with its separation risk, friction, diffusion) ${tfInfo.lossTopFree.toFixed(3)}${tfInfo.lossV2Design === null ? ' (the straight top\'s coarse design does not pass at 40 stations, so no like-for-like figure)' : ` against ${tfInfo.lossV2Design.toFixed(3)} for the straight top`}`);
+    else notes.push(`top free asked, top kept straight: ${tfInfo.topFreeDesignPassed ? 'freeing it did not lower the loss here' : `the free-top design failed the dense check (${tfInfo.failed})`}`);
+  }
+  if (p.topFree && metrics.slowingFlowFraction > 0.01) notes.push(`the flow slows over ${(100 * metrics.slowingFlowFraction).toFixed(0)} % of the run (area ${(A0 * 1e6).toFixed(0)} -> ${(A1 * 1e6).toFixed(0)} mm2); diffusion estimate ${metrics.diffusionLoss.toFixed(4)} (Idelchik, on the widest wall divergence ${Math.max(...Object.values(metrics.maxDivergenceSlowingDeg).filter((x) => x !== null)).toFixed(1)} deg; ${metrics.diffusionLossCone.toFixed(4)} on the equivalent cone, ${metrics.maxDivergenceSlowingDeg.equivalentCone.toFixed(1)} deg)`);
   if (ok && metrics.minRoverD < 1) notes.push(`Lb = ${Lb} is short for this offset: min R/D only ${metrics.minRoverD.toFixed(2)} (bends tighter than their own depth)`);
 
   return { ok, why: ok ? '' : why.join('; '), L, at, wall, ring, vOfU, uOfV, wallsV, metrics, rows,
-    design: { ...P, beta, kappa: kap, outerExactX: muX, lambda: lam, fadeLen: lf, rhoMax, rhoUsed, rdTarget, evals, contraction, shapeC: contraction ? cK : null, Dx: xc1 - xr, Dy: yc1 - yT, C0, C1, T0, T1, zF0, xr, yT, tStart, t1, route, gap, Lb },
+    design: { ...P, beta, kappa: kap, outerExactX: muX, lambda: lam, fadeLen: lf, rhoMax, rhoUsed, rdTarget, evals, contraction, shapeC: contraction ? cK : null, Dx: xc1 - xr, Dy: yc1 - yT, C0, C1, T0, T1, zF0, xr, yT, tStart, t1, route, gap, Lb, ...(p.topFree ? { topFreeAsked: true, tfInfo } : {}) },
     notes, buildMs: tEnd - tStart0 };
 }

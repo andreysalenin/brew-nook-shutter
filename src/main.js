@@ -151,7 +151,7 @@ function defaults() {
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
     dump: { show: true, connect: 'tankB', outside: 'spout' },
-    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274 },
+    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274, topFree: true },
     shutter: { color: '#E4E2D5', boxColor: '#2B2C2C', railColor: '#2B2C2C', open: 50, slat: 'cw55', setback: 90, motor: 'right', drive: 'spring', uFinish: 'black', inside: false, mount: 'face', frame: 'alu', partyFix: false },
     racks: {
       green: {
@@ -2490,6 +2490,7 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 const SLOT_H = { pvc: 0.240, flex: 0.240, pvc100: 0.200 };
 const PIPE_BORE_MM2 = { pvc: Math.PI * 76.8 ** 2, pvc100: Math.PI * 51.8 ** 2, flex: Math.PI * 71.5 ** 2 };
 const mmS = (v) => Math.round(v * 1000);
+const wallRuleTxt = () => (cfg.exhaust?.topFree !== false ? 'keep its sides and floor moving one way' : 'keep every wall moving one way');
 const slotTxt = () => `${mmS(EXH.slotW)} × ${mmS(EXH.slotH)}`;
 // the air's own passage through the leg: the black piece's spigot bore inside the sleeve (0.5 mm clearance, 2 mm walls)
 const airAreaMM2 = () => seK(10) * ((EXH.slotW - 0.001) / 2 - 0.002) * ((EXH.slotH - 0.001) / 2 - 0.002) * 1e6;
@@ -2865,12 +2866,13 @@ function buildExhaust() {
   let trModel = null, blackShort = null;
   if (typeof slotTransitionModel === 'function') {
     const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 };
-    const mk = (Lb) => slotTransitionModel({ W, H, zv, zT: zF - Lb, route: cfg.exhaust.route, Lb, gap: H - (yA + r), fall: EXH.fall, slot });
+    const topFree = cfg.exhaust.topFree !== false;
+    const mk = (Lb) => slotTransitionModel({ W, H, zv, zT: zF - Lb, route: cfg.exhaust.route, Lb, gap: H - (yA + r), fall: EXH.fall, slot, topFree });
     try {
       trModel = mk(zF - zT);
       if (!trModel.ok) {
-        // too short to keep every wall moving one way: say so, and find the shortest run that does at this pipe height
-        const key = `${cfg.exhaust.route}|${Math.round((H - (yA + r)) * 1000)}|${Math.round((zF - zT) * 1000)}`;
+        // too short for its wall rules: say so, and find the shortest run that does at this pipe height
+        const key = `${cfg.exhaust.route}|${Math.round((H - (yA + r)) * 1000)}|${Math.round((zF - zT) * 1000)}|${topFree}|${mmS(EXH.slotH)}`;
         if (!blackMinCache.has(key)) {
           let found = null;
           for (let Lb = Math.ceil((zF - zT) * 100 + 1e-9) / 100; Lb <= 0.40 + 1e-9 && !found; Lb += 0.01) if (mk(+Lb.toFixed(2)).ok) found = Math.round(Lb * 1000);
@@ -3237,7 +3239,7 @@ function runChecks() {
     if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route.startsWith('pvc') ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
   }
   if (exhaustPrints?.whiteLow) add('warn', `The exhaust pipe is set too high (Vent tab) for the white piece to turn the air with a 4 mm inside radius, so the model shows a stand-in shape. ${exhaustPrints.whiteLow.minGap ? `Set its top at least ${exhaustPrints.whiteLow.minGap} mm below the ceiling, or tick Auto.` : 'Lower it, or tick Auto.'}`);
-  if (exhaustPrints?.blackShort) add('warn', `The black exhaust piece has too short a run (Vent tab) to keep every wall moving one way, so the model shows a stand-in shape. ${exhaustPrints.blackShort.minLen ? `Give it at least ${exhaustPrints.blackShort.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`);
+  if (exhaustPrints?.blackShort) add('warn', `The black exhaust piece has too short a run (Vent tab) to ${wallRuleTxt()}, so the model shows a stand-in shape. ${exhaustPrints.blackShort.minLen ? `Give it at least ${exhaustPrints.blackShort.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`);
   if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded ${slotTxt()} sleeve in leg 2 (the air runs through the black piece's spigot inside it: ${Math.round(airAreaMM2()).toLocaleString('en-AU')} mm², ${Math.round(airAreaMM2() / PIPE_BORE_MM2[cfg.exhaust.route] * 100)} % of the pipe's bore), falling 1° to the outlet; the black piece's spigot runs right through the sleeve and the air leaves straight out through a meshed cap pressed onto it. Nothing reaches the nook or the inside of the leg.`);
   if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
   // Ventilation reminder
@@ -3767,6 +3769,7 @@ function buildPanel() {
       h('div', { class: 'vent-piece' },
         h('div', { class: 'item-top' }, h('b', {}, 'Black piece'), h('small', {}, 'slot transition, print 2')),
         numRow('vTransLen', 'Run length it may use', { min: 180, max: 400, step: 5, get: () => ex.transLen, set: (v) => { ex.transLen = v; re(); } }),
+        h('div', { class: 'checks' }, checkbox('vTopFree', 'Let its top curve in and back out (lower loss; the sides and floor stay one-way)', () => ex.topFree !== false, (v) => { ex.topFree = v; re(); })),
         h('div', { class: 'vent-read', id: 'ventReadB' }),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', 'data-focus': 'black', onclick: () => toggleFocus('black') }, 'X-ray it'))),
       h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Print files → Outputs')),
@@ -3891,7 +3894,7 @@ function updateOutputs() {
   const P = exhaustPrints;
   const part = (B, name) => { const m = solidMM(B), e = [0, 1, 2].map((k) => Math.round(Math.max(...m.v.map((v) => v[k])))); return `${name}: ${e[2]} × ${e[0]} × ${e[1]} mm, ${Math.round(B.check().volume * 1e6)} cm³`; };
   set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cap'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P && !P.blackShort && !P.whiteLow,
-    P?.whiteLow ? `The white piece is a stand-in: the pipe is set too high for it. ${P.whiteLow.minGap ? `Set the pipe top at least ${P.whiteLow.minGap} mm below the ceiling (Vent tab), or tick Auto.` : 'Lower the pipe (Vent tab), or tick Auto.'}` : P?.blackShort ? `The black piece is a stand-in: its run is too short to keep every wall moving one way. ${P.blackShort.minLen ? `Give it at least ${P.blackShort.minLen} mm (Vent tab)` : 'Lengthen its run (Vent tab)'}, or lower the pipe.` : 'Choose a ducted exhaust (Vent tab) with mount C.');
+    P?.whiteLow ? `The white piece is a stand-in: the pipe is set too high for it. ${P.whiteLow.minGap ? `Set the pipe top at least ${P.whiteLow.minGap} mm below the ceiling (Vent tab), or tick Auto.` : 'Lower the pipe (Vent tab), or tick Auto.'}` : P?.blackShort ? `The black piece is a stand-in: its run is too short to ${wallRuleTxt()}. ${P.blackShort.minLen ? `Give it at least ${P.blackShort.minLen} mm (Vent tab)` : 'Lengthen its run (Vent tab)'}, or lower the pipe.` : 'Choose a ducted exhaust (Vent tab) with mount C.');
   set('snap', [`${renderer.domElement.width * 2} × ${renderer.domElement.height * 2} px`], true);
   set('cfg', [`Settings version ${cfg.v}`], true);
 }
@@ -4182,10 +4185,10 @@ function updateVent() {
   const wm = P?.shoe?.flow.summary.model?.metrics, bm = P?.transition?.flow.summary.model?.metrics;
   put('ventReadW', P?.shoe, P?.whiteLow ? [`⚠ The pipe is too high for the white piece to turn the air with a 4 mm inside radius, so this is a stand-in shape. ${P.whiteLow.minGap ? `Set the pipe top at least ${P.whiteLow.minGap} mm below the ceiling (or tick Auto)` : 'Lower the pipe (or tick Auto)'}.`] : P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`,
     ...(wm ? [`Loss estimate K ≈ ${wm.lossK_est.toFixed(2)} (bend ${wm.lossK_bend.toFixed(2)}, friction ${wm.lossK_fric.toFixed(2)}); turns ${Math.round(wm.totalTurnDeg)}° in all`] : [])] : []);
-  const bs = P?.blackShort, shortMsg = bs ? [`⚠ Too short for the black piece to keep every wall moving one way, so this is a stand-in shape. ${bs.minLen ? `Give it at least ${bs.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`] : [];
+  const bs = P?.blackShort, shortMsg = bs ? [`⚠ Too short for the black piece to ${wallRuleTxt()}, so this is a stand-in shape. ${bs.minLen ? `Give it at least ${bs.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`] : [];
   put('ventReadB', P?.transition, bs ? shortMsg : bm ? [
-    `Loss estimate K ≈ ${(bm.bendLoss + bm.frictionLoss).toFixed(2)} (bend ${bm.bendLoss.toFixed(2)}, friction ${bm.frictionLoss.toFixed(2)})${bm.velocityRatioSlotToPipe > 1 ? `; the slot runs ${bm.velocityRatioSlotToPipe.toFixed(1)}× the pipe's speed, so its exit costs more than this part` : ''}`,
-    ...(Math.max(bm.wallExcursion_mm.top, bm.wallExcursion_mm.brickSide) > 1 ? [`Walls that dip then recover: top ${Math.round(bm.wallExcursion_mm.top)} mm, brick side ${Math.round(bm.wallExcursion_mm.brickSide)} mm`] : [])] : []);
+    `Loss estimate K ≈ ${(bm.totalLoss ?? bm.bendLoss + bm.frictionLoss).toFixed(2)} (bend ${bm.bendLoss.toFixed(2)}, friction ${bm.frictionLoss.toFixed(2)}${(bm.diffusionLoss ?? 0) >= 0.005 ? `, slowing ${bm.diffusionLoss.toFixed(2)}` : ''})${bm.velocityRatioSlotToPipe > 1 ? `; the slot runs ${bm.velocityRatioSlotToPipe.toFixed(1)}× the pipe's speed, so its exit costs more than this part` : ''}`,
+    ...(bm.wallExcursion_mm.top > 0.5 ? [`Top curves in ${bm.wallExcursion_mm.top.toFixed(1)} mm and back out; sides and floor one-way`] : [])] : []);
   if (P && cfg.exhaust.gap === 'auto') for (const id of ['vGap', 'vGap-n']) { const el = document.getElementById(id); if (el) el.value = P.pipeGap; }
 }
 function buildModeButtons() {

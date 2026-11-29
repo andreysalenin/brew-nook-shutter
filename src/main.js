@@ -151,7 +151,7 @@ function defaults() {
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
     dump: { show: true, connect: 'tankB', outside: 'spout' },
-    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274, topFree: true },
+    exhaust: { route: 'pvc100', shoeLen: 220, gap: 'auto', transLen: 274, topFree: true, flowLs: 25 },
     shutter: { color: '#E4E2D5', boxColor: '#2B2C2C', railColor: '#2B2C2C', open: 50, slat: 'cw55', setback: 90, motor: 'right', drive: 'spring', uFinish: 'black', inside: false, mount: 'face', frame: 'alu', partyFix: false },
     racks: {
       green: {
@@ -874,6 +874,7 @@ function applyHighlight() {
     if (!('origMat' in o.userData)) { o.userData.origMat = o.material; o.userData.origCast = o.castShadow; }
     if (!on) { o.material = o.userData.origMat; o.castShadow = o.userData.origCast; return; }
     const r = roleOf(o);
+    if (r === 'heat') { o.material = o.userData.origMat; o.castShadow = false; return; }
     if (focus) {
       const mine = (focus === 'white' && r === 'printW') || (focus === 'black' && r === 'printB');
       if (mine) { o.material = MAT.ghostWhite; o.castShadow = false; }
@@ -892,11 +893,13 @@ function applyHighlight() {
   G.exhaust.traverse((o) => { if (o.userData.flowOf) o.visible = o.userData.flowOf === focus; });
   const lg = document.getElementById('mountLegend');
   if (lg) lg.hidden = !cfg.view.mountMode || !!focus;
+  const ll = document.getElementById('lossLegend');
+  if (ll) { ll.hidden = focus !== 'loss'; if (focus === 'loss') ll.replaceChildren(...lossBudgetEls(exhaustPrints?.losses, true)); }
   const fl = document.getElementById('flowLegend');
   if (fl) {
-    fl.hidden = !focus;
+    fl.hidden = !focus || focus === 'loss';
     const P = exhaustPrints, B = focus === 'white' ? P?.shoe : P?.transition;
-    if (focus && B) {
+    if (focus && focus !== 'loss' && B) {
       const f = B.flow.summary, n0 = (v) => Math.round(v).toLocaleString('en-AU');
       fl.querySelector('[data-k=name]').textContent = focus === 'white' ? 'White piece: ceiling shoe' : 'Black piece: slot transition';
       fl.querySelector('[data-k=stats]').textContent = `Flow path ${n0(f.length)} mm · section area ${n0(f.areaIn)} → ${n0(f.areaOut)} mm², never outside that range, at most ${(f.maxStep * 100).toFixed(1)} % change per ${Math.round(f.length / (B.flow.report.length - 1))} mm · bends no tighter than ${f.minRoverD.toFixed(2)} × the section's depth · ${f.floorFalls ? 'floor falls all the way' : 'check the floor'}`;
@@ -2921,7 +2924,93 @@ function buildExhaust() {
     grp.add(fg);
   }
   if (grp.children.find((c) => c.userData.tip?.title === 'PVC exhaust pipe')) grp.children.find((c) => c.userData.tip?.title === 'PVC exhaust pipe').userData.role = 'pipe';
+  // the loss budget of the whole run (agents/losses) and its heatmap, shown in the Losses mode
+  let losses = null;
+  if (typeof exhaustLossModel === 'function' && typeof exhaustLossSegments === 'function') {
+    try {
+      const sg = exhaustLossSegments(exhaustPrints);
+      losses = sg.ok ? exhaustLossModel({ Q: (cfg.exhaust.flowLs ?? 25) / 1000, segments: sg.segments }) : { ok: false, why: sg.why };
+    } catch (e) { console.warn('loss model failed', e); losses = { ok: false, why: e.message }; }
+  }
+  exhaustPrints.losses = losses;
+  if (losses?.ok) grp.add(buildLossHeat(losses, { shoeB, trB, cwB, xr, yAt, zE, zT, rPipe: pvc ? riPipe : 0.0715, S, wsModel, trModel }));
   G.exhaust.add(grp);
+}
+/* ---------- loss heatmap ----------
+   The ducts' inner surfaces coloured by the pressure each metre of path costs (Pa/m, one hue, light → dark in light mode
+   and dark → light in dark mode, from the --x-heat-* variables), with the parts' totals as labels. */
+let heatStops = null;
+function heatColor(t, out = new THREE.Color()) {
+  if (!heatStops) { const cs = getComputedStyle(document.documentElement); heatStops = [0, 1, 2, 3, 4].map((i) => new THREE.Color((cs.getPropertyValue('--x-heat-' + i) || '').trim() || '#ef7b3d')); }
+  const x = clamp(t, 0, 1) * 4, i = Math.min(3, Math.floor(x));
+  return out.copy(heatStops[i]).lerp(heatStops[i + 1], x - i);
+}
+const niceUp = (v) => { const e = 10 ** Math.floor(Math.log10(v || 1)), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * e; };
+// a surface through rings of equal length, one colour per ring
+function ringSurface(rings, cols) {
+  const N = rings[0].length, M = rings.length, pos = new Float32Array(M * N * 3), col = new Float32Array(M * N * 3), idx = [];
+  for (let i = 0; i < M; i++) for (let k = 0; k < N; k++) { const o = (i * N + k) * 3, q = rings[i][k]; pos[o] = q[0]; pos[o + 1] = q[1]; pos[o + 2] = q[2]; col[o] = cols[i].r; col[o + 1] = cols[i].g; col[o + 2] = cols[i].b; }
+  for (let i = 0; i < M - 1; i++) for (let k = 0; k < N; k++) { const a = i * N + k, b = i * N + ((k + 1) % N), c = (i + 1) * N + k, d = (i + 1) * N + ((k + 1) % N); idx.push(a, b, d, a, d, c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+  return g;
+}
+function buildLossHeat(Lr, k) {
+  const fg = new THREE.Group();
+  fg.userData.flowOf = 'loss'; fg.visible = false;
+  const distributed = Lr.stations.filter((st) => Lr.parts[st.seg] && ['duct', 'pipe', 'prism'].includes(Lr.parts[st.seg].kind));
+  const top = niceUp(Math.max(...distributed.map((st) => st.PaPerM)));
+  Lr.heatTop = top;
+  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false, transparent: true, opacity: 0.94 });
+  const add = (geo, name) => { const m = new THREE.Mesh(geo, mat); m.userData.role = 'heat'; m.userData.origMat = mat; tip(m, name, 'Coloured by the pressure each metre of path costs here; the legend at the top gives the scale'); fg.add(m); };
+  const dens = (name, u) => { const seg = Lr.segByName[name]; const d = seg == null ? null : exhaustLossDensity(Lr, seg, u); return d ? d.PaPerM : 0; };
+  for (const [B, name] of [[k.shoeB, 'White piece'], [k.trB, 'Black piece']]) {
+    const rings = B.flow.inner, M = rings.length - 1;
+    add(ringSurface(rings, rings.map((_, i) => heatColor(dens(name, i / M) / top))), name);
+  }
+  // the pipe (or flex) and the spigot through the post: straight, so one colour each
+  const pipePart = Lr.parts.find((p) => p.kind === 'pipe' && /PVC|flex/.test(p.name));
+  if (pipePart) {
+    const c = heatColor(dens(pipePart.name, 0.5) / top), N = 48;
+    const ring = (z) => Array.from({ length: N }, (_, i) => { const a = (2 * PI * i) / N; return [k.xr + k.rPipe * Math.cos(a), k.yAt(z) + k.rPipe * Math.sin(a), z]; });
+    add(ringSurface([ring(k.zE), ring(k.zT)], [c, c]), pipePart.name);
+  }
+  const cap = k.cwB.cap, spig = Lr.parts.find((p) => p.kind === 'prism');
+  if (spig) {
+    const c = heatColor(dens(spig.name, 0.5) / top), ring = (z) => seRing([cap.cx, cap.cy, z], [1, 0, 0], [0, 1, 0], cap.bore[0] / 2, cap.bore[1] / 2, 10, 96, PI / 2);
+    add(ringSurface([ring(k.S.z0 - 0.006), ring(cap.zr)], [c, c]), spig.name);
+  }
+  // the parts' totals, where they happen
+  const g = (name) => Lr.groups.find((x) => x.name === name), f1 = (v) => v.toFixed(1);
+  const lbl = (text, pos) => fg.add(label(text, 'heat', pos));
+  if (g('White piece') && k.wsModel?.at) lbl(`White piece ${f1(g('White piece').Pa)} Pa`, V(...k.wsModel.at(0.5).C).add(V(0, -0.12, 0.02)));
+  if (pipePart) lbl(`${pipePart.name} ${f1(pipePart.Pa)} Pa`, V(k.xr, k.yAt((k.zE + k.zT) / 2) - 0.1, (k.zE + k.zT) / 2));
+  if (g('Black piece') && k.trModel?.at) lbl(`Black piece ${f1(g('Black piece').Pa)} Pa`, V(...k.trModel.at(0.5).C).add(V(0, -0.14, 0)));
+  const mesh = Lr.parts.find((p) => p.kind === 'screen'), ex = Lr.parts.find((p) => p.kind === 'exit');
+  if (mesh && ex) lbl(`Mesh ${f1(mesh.Pa)} + leaving ${f1(ex.Pa)} Pa`, V(cap.cx, cap.cy + cap.bore[1] / 2 + 0.06, cap.zf - 0.12));
+  return fg;
+}
+/* The budget as one bar per part, in flow order (one hue), with the mechanisms in words under each name, the total
+   above and, in the HUD, the heatmap's scale. Text stays in the text inks; the bars carry the magnitude. */
+function lossBudgetEls(Lr, hud) {
+  if (!Lr) return [h('span', {}, 'Choose a ducted run with mount C.')];
+  if (!Lr.ok) return [h('span', { class: 'loss-sub' }, 'No loss budget while a printed piece is a stand-in shape (see the Vent tab).')];
+  const tot = Lr.total.Pa, max = Math.max(...Lr.groups.map((x) => x.Pa)), f1 = (v) => v.toFixed(1);
+  const words = { friction: 'rubbing', bend: 'turning', shape: 'reshaping', screen: 'mesh', exit: 'leaving' };
+  const how = (by) => Object.entries(by).filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([m, v]) => `${words[m] || m} ${f1(v)}`).join(' · ');
+  const outlet = (by) => by.screen + by.exit;
+  const els = [
+    h('div', { class: 'loss-head' }, h('span', { class: 'loss-total' }, `${f1(tot)} Pa`),
+      h('span', { class: 'loss-sub' }, `lost from the ceiling to outside at ${Math.round(Lr.Q * 1000)} L/s · ${Math.round((outlet(Lr.total.by) / tot) * 100)} % of it at the mesh and outlet`)),
+    h('div', { class: 'loss-bars', role: 'table', 'aria-label': 'Pressure lost by part, in flow order' },
+      ...Lr.groups.flatMap((x) => [
+        h('span', { class: 'nm', role: 'rowheader' }, x.name, h('small', {}, how(x.by))),
+        h('span', { class: 'track', 'aria-hidden': 'true' }, h('span', { class: 'fill', style: `width:${((x.Pa / max) * 100).toFixed(1)}%` })),
+        h('span', { class: 'val', role: 'cell' }, `${f1(x.Pa)} Pa `, h('small', {}, `${Math.round((x.Pa / tot) * 100)} %`)),
+      ])),
+  ];
+  if (hud && Lr.heatTop) els.push(h('div', { class: 'loss-scale' }, 'Pa per metre of path', h('span', {}, '0'), h('i', { class: 'ramp' }), h('span', {}, String(Lr.heatTop))));
+  return els;
 }
 function buildDumpJamb(L, grp) {
   const j = L.dumpJamb;
@@ -3241,7 +3330,7 @@ function runChecks() {
   if (exhaustPrints?.whiteLow) add('warn', `The exhaust pipe is set too high (Vent tab) for the white piece to turn the air with a 4 mm inside radius, so the model shows a stand-in shape. ${exhaustPrints.whiteLow.minGap ? `Set its top at least ${exhaustPrints.whiteLow.minGap} mm below the ceiling, or tick Auto.` : 'Lower it, or tick Auto.'}`);
   if (exhaustPrints?.blackShort) add('warn', `The black exhaust piece has too short a run (Vent tab) to ${wallRuleTxt()}, so the model shows a stand-in shape. ${exhaustPrints.blackShort.minLen ? `Give it at least ${exhaustPrints.blackShort.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`);
   if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded ${slotTxt()} sleeve in leg 2 (the air runs through the black piece's spigot inside it: ${Math.round(airAreaMM2()).toLocaleString('en-AU')} mm², ${Math.round(airAreaMM2() / PIPE_BORE_MM2[cfg.exhaust.route] * 100)} % of the pipe's bore), falling 1° to the outlet; the black piece's spigot runs right through the sleeve and the air leaves straight out through a meshed cap pressed onto it. Nothing reaches the nook or the inside of the leg.`);
-  if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
+  { const Lr = exhaustPrints?.losses; if (Lr?.ok && cfg.shutter.mount === 'face') add('info', `At ${Math.round(Lr.Q * 1000)} L/s the exhaust run loses about ${Lr.total.Pa.toFixed(0)} Pa from the ceiling to outside, ${Math.round(((Lr.total.by.screen + Lr.total.by.exit) / Lr.total.Pa) * 100)} % of it at the insect mesh and the outlet (Vent tab → Where the pressure goes). A centrifugal fan like yours should cope; check it against the fan's curve once you know the model.`); }
   // Ventilation reminder
   add('info', 'With the shutter down the nook has no airflow. Never run the gas burner with it closed, and give the glycol chiller and fermenters somewhere to vent (a vented slat row or leave it 100 mm up).');
   renderIssues();
@@ -3772,6 +3861,11 @@ function buildPanel() {
         h('div', { class: 'checks' }, checkbox('vTopFree', 'Let its top curve in and back out (lower loss; the sides and floor stay one-way)', () => ex.topFree !== false, (v) => { ex.topFree = v; re(); })),
         h('div', { class: 'vent-read', id: 'ventReadB' }),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', 'data-focus': 'black', onclick: () => toggleFocus('black') }, 'X-ray it'))),
+      h('div', { class: 'vent-piece' },
+        h('div', { class: 'item-top' }, h('b', {}, 'Where the pressure goes'), h('small', {}, 'estimate, whole run')),
+        numRow('vFlow', 'Airflow for the estimate', { min: 10, max: 60, step: 1, unit: 'L/s', get: () => ex.flowLs ?? 25, set: (v) => { ex.flowLs = v; re(); } }),
+        h('div', { id: 'ventLoss' }),
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', 'data-focus': 'loss', onclick: () => toggleFocus('loss') }, 'Show the heatmap'))),
       h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Print files → Outputs')),
     ]));
   }
@@ -4091,13 +4185,20 @@ function mountPoints() {
   if (!pts.length) { const { W, H, D } = dimsM(); pts.push(V(0, 0, D - 0.1), V(W, H + 0.25, D + 0.25)); }
   return pts;
 }
+// the heatmapped run (ducts, pipe and spigot), thinned
+function lossPoints() {
+  const pts = [];
+  G.exhaust.traverse((o) => { if (o.isMesh && o.userData.role === 'heat') { o.updateWorldMatrix(true, false); const pa = o.geometry.attributes.position, st = Math.max(1, Math.ceil(pa.count / 1500)); for (let i = 0; i < pa.count; i += st) pts.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld)); } });
+  if (!pts.length) { const { W, H, D } = dimsM(); pts.push(V(W - 0.4, H - 0.4, 0.3), V(W, H, D)); }
+  return pts;
+}
 // a camera position looking along -dir that fits the points into the part of the canvas the HUD leaves free
-function fitView(pts, dir, cut) {
+function fitView(pts, dir, cut, padX = 0) {
   const cv = renderer.domElement.getBoundingClientRect(), cw = cv.width || 1, ch = cv.height || 1;
   const rectOf = (sel) => { const e = document.querySelector(sel); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r && r.height > 0 ? r : null; };
   const hud = rectOf('.hud'), bars = ['#views', '#modes'].map(rectOf).filter(Boolean), m = 14;
   const top = Math.min(ch * 0.5, (hud ? hud.bottom - cv.top : 0) + m), bot = Math.max(top + 80, (bars.length ? Math.min(...bars.map((r) => r.top)) - cv.top : ch) - m);
-  const nx0 = (m / cw) * 2 - 1, nx1 = ((cw - m) / cw) * 2 - 1, ny0 = 1 - (bot / ch) * 2, ny1 = 1 - (top / ch) * 2;
+  const nx0 = ((m + padX) / cw) * 2 - 1, nx1 = ((cw - m - padX) / cw) * 2 - 1, ny0 = 1 - (bot / ch) * 2, ny1 = 1 - (top / ch) * 2;
   const cam = camera.clone(); cam.aspect = cw / ch; cam.updateProjectionMatrix();
   const d = dir.clone().normalize(), tgt = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3()), q = new THREE.Vector3();
   const ext = (s) => {
@@ -4129,6 +4230,7 @@ const VIEWS = {
     : { pos: [W * 0.55, H - 1.2, D - 2.0], tgt: [W * 0.2, H - 0.3, D - 0.1], cut: { hideLeft: false, hideCeiling: false } }) },
   slot: { label: 'Black piece', hidden: true, get: ({ W, H, D }) => ({ pos: [W - 0.75, H - 0.72, D - 0.62], tgt: [W - 0.07, H - 0.2, D - 0.12], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
   exhaust: { label: 'White piece', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.5, H - 0.6, 0.98], tgt: [W - 0.18, H - 0.08, 0.5], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
+  lossrun: { label: 'Losses', hidden: true, fit: true, get: () => fitView(lossPoints(), V(-0.9, 0.32, 0.42), { hideLeft: false, hideCeiling: true, hideRight: false }, 90) }, // from above the run (the orbit can't look up), ceiling cut away
   uframe: { label: 'U-frame', hidden: true, fit: true, get: () => fitView(mountPoints(), V(-0.7, 0.4, 1), { hideLeft: false, hideCeiling: false, hideRight: false }) },
   base: { label: 'Base', hidden: true, get: ({ W, D }) => ({ pos: [W * 0.45, 0.55, D - 0.85], tgt: [0.05, 0.06, layout ? layout.zs : D], cut: { hideLeft: false } }) },
 };
@@ -4165,7 +4267,11 @@ function stepTween(now) {
 function toggleFocus(k) {
   const on = cfg.view.focus !== k;
   cfg.view.focus = on ? k : null;
-  if (on) { cfg.view.mountMode = false; goView(k === 'white' ? 'exhaust' : 'slot'); }
+  if (on) {
+    cfg.view.mountMode = false;
+    if (k === 'loss') requestAnimationFrame(() => requestAnimationFrame(() => goView('lossrun'))); // after the legend shows: the fit depends on it
+    else goView(k === 'white' ? 'exhaust' : 'slot');
+  }
   schedule('mode');
 }
 function updateVent() {
@@ -4189,6 +4295,7 @@ function updateVent() {
   put('ventReadB', P?.transition, bs ? shortMsg : bm ? [
     `Loss estimate K ≈ ${(bm.totalLoss ?? bm.bendLoss + bm.frictionLoss).toFixed(2)} (bend ${bm.bendLoss.toFixed(2)}, friction ${bm.frictionLoss.toFixed(2)}${(bm.diffusionLoss ?? 0) >= 0.005 ? `, slowing ${bm.diffusionLoss.toFixed(2)}` : ''})${bm.velocityRatioSlotToPipe > 1 ? `; the slot runs ${bm.velocityRatioSlotToPipe.toFixed(1)}× the pipe's speed, so its exit costs more than this part` : ''}`,
     ...(bm.wallExcursion_mm.top > 0.5 ? [`Top curves in ${bm.wallExcursion_mm.top.toFixed(1)} mm and back out; sides and floor one-way`] : [])] : []);
+  { const el = document.getElementById('ventLoss'); if (el) el.replaceChildren(...lossBudgetEls(P?.losses, false)); }
   if (P && cfg.exhaust.gap === 'auto') for (const id of ['vGap', 'vGap-n']) { const el = document.getElementById(id); if (el) el.value = P.pipeGap; }
 }
 function buildModeButtons() {
@@ -4200,7 +4307,7 @@ function buildModeButtons() {
       // frame it once the legend is showing (the free part of the screen depends on it)
       if (cfg.view.mountMode) requestAnimationFrame(() => requestAnimationFrame(() => goView('uframe')));
     } }, frameName),
-    ...(exhaustOn() ? [['white', 'White piece', 'exhaust', 'X-ray the white printed shoe at the ceiling vent, with its flow path and sections'], ['black', 'Black piece', 'slot', 'X-ray the black printed transition at the leg, with its flow path and sections']].map(([k, label, view, title]) =>
+    ...(exhaustOn() ? [['white', 'White piece', 'exhaust', 'X-ray the white printed shoe at the ceiling vent, with its flow path and sections'], ['black', 'Black piece', 'slot', 'X-ray the black printed transition at the leg, with its flow path and sections'], ['loss', 'Losses', 'lossrun', 'Where the exhaust run loses pressure: a heatmap along the ducts and the budget by part']].map(([k, label, view, title]) =>
       h('button', { type: 'button', 'data-focus': k, 'aria-pressed': String(cfg.view.focus === k), title, onclick: () => toggleFocus(k) }, label)) : []));
 }
 function buildViewButtons() {
@@ -4388,6 +4495,7 @@ function applySceneTheme() {
   col(MAT.ghostWhite, '--x-ghost', '#c9c5b8'); if (MAT.ghostWhite) MAT.ghostWhite.opacity = +v('--x-ghost-a', '0.45');
   col(MAT.hlShutter, '--x-shut', '#8a96a3'); if (MAT.hlShutter) MAT.hlShutter.opacity = +v('--x-shut-a', '0.22');
   col(MAT.flowLine, '--x-flow', '#ff6a13'); col(MAT.flowRing, '--x-ring', '#00a8f0');
+  heatStops = null; if (exhaustPrints?.losses) schedule('exhaust'); // the heatmap's colours are baked into its vertices
   for (const [m, k, d] of [[MAT.hlStruct, '--x-struct', '#ff6a13'], [MAT.hlFix, '--x-fix', '#00a8f0']]) if (m) { m.color.set(v(k, d)); m.emissive.set(v(k, d)); }
   requestRender();
 }

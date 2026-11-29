@@ -29,7 +29,12 @@
   --x-ghost-a: 0.55;
   --x-flow: #e0500f;
   --x-ring: #0a72d6;
-  color-scheme: light;
+  --x-heat-0: #fde3cf;     /* loss heatmap, low → high (one hue, light → dark) */
+  --x-heat-1: #f9b68c;
+  --x-heat-2: #ef7b3d;
+  --x-heat-3: #c2500f;
+  --x-heat-4: #7a2b03;
+  --x-bar: #d9571a;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -55,6 +60,12 @@
     --x-ghost-a: 0.40;
     --x-flow: #ff6a13;
     --x-ring: #1f8fff;
+    --x-heat-0: #4b2512;
+    --x-heat-1: #8e3d12;
+    --x-heat-2: #d6621f;
+    --x-heat-3: #f6a066;
+    --x-heat-4: #ffdcc4;
+    --x-bar: #e76624;
     color-scheme: dark;
   }
 }
@@ -80,6 +91,12 @@
   --x-ghost-a: 0.40;
   --x-flow: #ff6a13;
   --x-ring: #1f8fff;
+  --x-heat-0: #4b2512;
+  --x-heat-1: #8e3d12;
+  --x-heat-2: #d6621f;
+  --x-heat-3: #f6a066;
+  --x-heat-4: #ffdcc4;
+  --x-bar: #e76624;
   color-scheme: dark;
 }
 
@@ -415,3 +432,20 @@ textarea {
 .btn[aria-pressed=true] { background: var(--ink, #1c1d1f); color: var(--surface, #fff); border-color: var(--ink, #1c1d1f); }
 .btn.icon { padding: 5px 7px; line-height: 0; }
 .btn.icon svg { width: 17px; height: 17px; display: block; }
+
+/* Loss budget: one bar per part of the run, in flow order, one hue */
+.loss-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.loss-total { font: 700 22px/1 var(--f-display); letter-spacing: 0.01em; }
+.loss-sub { color: var(--muted); font-size: 12px; }
+.loss-bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 5px 10px; align-items: center; margin: 8px 0 4px; font-size: 12px; }
+.loss-bars .nm { color: var(--ink); white-space: nowrap; }
+.loss-bars .nm small { display: block; color: var(--muted); font-size: 11px; }
+.loss-bars .track { height: 12px; position: relative; }
+.loss-bars .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--x-bar); border-radius: 0 4px 4px 0; min-width: 2px; }
+.loss-bars .val { font-family: var(--f-mono); font-variant-numeric: tabular-nums; color: var(--ink); text-align: right; white-space: nowrap; }
+.loss-bars .val small { color: var(--muted); }
+.loss-scale { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 6px; }
+.loss-scale .ramp { flex: 1; height: 10px; border-radius: 3px; border: 1px solid var(--line); background: linear-gradient(90deg, var(--x-heat-0), var(--x-heat-1), var(--x-heat-2), var(--x-heat-3), var(--x-heat-4)); }
+.loss-scale span { font-family: var(--f-mono); }
+#lossLegend { max-width: 560px; flex-direction: column; align-items: stretch; }
+#lossLegend .loss-bars { width: 100%; }

@@ -24,7 +24,7 @@ js = js.replace('/*__VESSELS__*/', '\n'.join(parts))
 js = js.replace('/*__FABPDF__*/', (ROOT / 'src/fabpdf.js').read_text())
 js = js.replace('/*__PRINTS__*/', (ROOT / 'src/prints.js').read_text())
 # analytic duct models designed by the modelling agents (agents/<piece>/model.js), inlined when present
-agent_js = ''.join((ROOT / f'agents/{k}/model.js').read_text() + '\n' for k in ('white', 'black') if (ROOT / f'agents/{k}/model.js').exists())
+agent_js = ''.join((ROOT / f'agents/{k}/model.js').read_text() + '\n' for k in ('white', 'black', 'losses') if (ROOT / f'agents/{k}/model.js').exists())
 # the black piece's first model (no wall rule) is kept as the stand-in shape for runs too short for the current one;
 # its names are suffixed so both can live in one page
 v1 = ROOT / 'agents/black/model.v1.js'

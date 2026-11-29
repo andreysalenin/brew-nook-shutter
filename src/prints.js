@@ -417,7 +417,7 @@ function assembleShoe(p, D, centreAt, extra) {
     B.strip(iE, iE1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, iE1, qE.T);
   }
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), inner: D.inner, report: D.report,
     summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
@@ -479,7 +479,7 @@ function assembleTransition(p, D, centreAt, extra) {
   B.annulus(S1, I1, [0, 0, 1]);
   B.strip(D.inner[M], I1, -1);
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), inner: D.inner, report: D.report,
     summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }

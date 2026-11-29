@@ -261,6 +261,13 @@ function makeFabPdf(jsPDF, D) {
       pen(THIN, BLUE); ln(E.X(D.pass.x) - (D.pass.flangeOD / 2) * s1, yy, px, yy); pen(THIN, INK);
       txt(`H1 ${f0(RL.height - y)}`, px - 0.8, yy + 1.05, { size: 6, align: 'right', color: BLUE });
     });
+    if (D.exhaust) {
+      // exhaust sleeve (item 12) through H5 near the top of leg 2
+      const X0 = RL.x1 - D.exhaust.xc - D.exhaust.outerW / 2, Y1 = top - D.exhaust.top, Y0 = Y1 - D.exhaust.outerH;
+      pen(MED, BLUE); fill([228, 236, 248]); doc.rect(E.X(X0), E.Y(Y1), D.exhaust.outerW * s1, D.exhaust.outerH * s1, 'FD'); pen(THIN, INK);
+      balloon(12, E.X(RL.x0) - 12, E.Y(Y0) + 14, E.X(X0 + D.exhaust.outerW / 2), E.Y(Y0));
+      txt('H5 exhaust slot: sheet 3, detail F', E.X(RL.x0) - 17, E.Y(Y0) + 15, { size: 5.6, color: BLUE, align: 'right' });
+    }
     txt('RIVNUT (H2) AND PASS-THROUGH (H1) CENTRES, DOWN FROM DATUM 0', E.X(Wd / 2), E.Y(top - bH) + 9.5, { size: 6, align: 'center', bold: true });
     txt(`Same heights on both legs. Leg 1 stands on slab ${f0(RL.height - LL.height)} higher, so it is ${f0(RL.height - LL.height)} shorter (cut ${f0(LL.cut)} vs ${f0(RL.cut)}).`, E.X(Wd / 2), E.Y(top - bH) + 13, { size: 6, align: 'center', color: ACC });
   }
@@ -307,6 +314,7 @@ function makeFabPdf(jsPDF, D) {
       ['9', 'M6 rivnut, 316, flanged', 'fit after coating', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length)],
       ['10', 'M10 anchor, 316 (by installer)', '80 embed', '4'],
       ['11', '14g × 100 batten screw, 316 (inst.)', 'into joists', String(D.tabs.list.length * 2)],
+      ...(D.exhaust ? [['12', `Exhaust sleeve, ${D.exhaust.wall} thk, folded + seam`, `${D.exhaust.outerW} × ${D.exhaust.outerH} × ${f0(D.exhaust.len)}`, '1']] : []),
     ];
     pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7 + rows.length * 5.6);
     fill(SOFT); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7, 'F'); pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7);
@@ -665,6 +673,15 @@ function makeFabPdf(jsPDF, D) {
         txt(`H1 ${f0(g.h - y)}`, xi + 1, V0.Y(y) + 1.1, { size: 6, color: BLUE });
         txt(`(${f0(y)})`, xi + 14, V0.Y(y) + 1.1, { size: 5.6, color: CL });
       }
+      if (g.pass && D.exhaust) {
+        const E5 = D.exhaust, xa = g.w - E5.xc - E5.outerW / 2, y1 = g.h - E5.top, y0 = y1 - E5.outerH, xi = V0.X(g.w) + 8;
+        pen(MED, BLUE); fill([228, 236, 248]); doc.rect(V0.X(xa), V0.Y(y1), E5.outerW * s, E5.outerH * s, 'FD'); pen(THIN, INK);
+        for (const [yy, d] of [[y1, E5.top], [y0, E5.top + E5.outerH]]) {
+          pen(THIN, BLUE); ln(V0.X(xa + E5.outerW), V0.Y(yy), xi, V0.Y(yy)); pen(THIN, INK);
+          txt(`H5 ${f0(d)}`, xi + 1, V0.Y(yy) + 1.1, { size: 6, color: BLUE });
+        }
+        txt('see detail F', xi + 1, V0.Y((y0 + y1) / 2) + 1.1, { size: 5.4, color: CL });
+      }
       dimH(V0.X(Math.min(fx, xEdge)), V0.X(Math.max(fx, xEdge)), V0.Y(g.h) - 7, V0.Y(g.h - bH), V0.Y(g.h - bH), f1(g.fixFromEdge), { size: 6.5 });
       dimH(V0.X(0), V0.X(g.w), V0.Y(g.h) - 14, V0.Y(g.h), V0.Y(g.h), f1(g.w), { size: 6.5 });
       txt(g.title, V0.X(g.w / 2), 280 - 15, { size: 8, bold: true, align: 'center' });
@@ -678,6 +695,61 @@ function makeFabPdf(jsPDF, D) {
       txt(`Legs drawn aligned at DATUM 0: leg 1's slab is ${f0(RL.height - LL.height)} higher, so its bottom finishes ${f0(RL.height - LL.height)} short of leg 2's.`, 122, 250 + 7, { size: 6, align: 'center', color: ACC });
     }
     txt('SCALE 1 : 12.5', 122, 280 - 1, { size: 6.5, align: 'center', color: CL });
+    if (D.exhaust) {
+      const E5 = D.exhaust, RLw = RL.w, d = 50; // leg depth
+      // F1: plan section through the sleeve (looking down), 1 : 2.5. Brick on the right, outside at the bottom
+      const sP = 0.4, ox = 300, oy = 211; // ox = brick face, oy = outside face of the leg
+      const PX = (fromBrick) => ox - fromBrick * sP, PZ = (out) => oy + out * sP; // out: + outside, - inside
+      txt('DETAIL F: EXHAUST SLEEVE (ITEM 12, H5)', 262, 163, { size: 8, bold: true });
+      txt(`for the bathroom exhaust, Ø150 ${E5.route === 'pvc' ? 'PVC' : 'flex'} to a printed transition inside and a printed cowl outside`, 262, 167, { size: 5.6, color: CL });
+      // brick
+      hatch(ox, PZ(-d - 22), ox + 4, PZ(30), 1.6, CL); txt('BRICK', ox + 7.5, PZ(-d / 2), { size: 5.2, color: CL });
+      // leg walls (hatched), with the slot cut through both 100 faces
+      const xs0 = E5.xc - E5.outerW / 2, xs1 = E5.xc + E5.outerW / 2;
+      pen(THICK); fill([86, 86, 90]);
+      for (const [a0, a1] of [[0, xs0], [xs1, RLw]]) {
+        doc.rect(PX(a1), PZ(-3), (a1 - a0) * sP, 3 * sP, 'FD');           // outside face wall
+        doc.rect(PX(a1), PZ(-d), (a1 - a0) * sP, 3 * sP, 'FD');           // inside face wall
+      }
+      doc.rect(PX(3), PZ(-d), 3 * sP, d * sP, 'FD'); doc.rect(PX(RLw), PZ(-d), 3 * sP, d * sP, 'FD');
+      // sleeve
+      fill([200, 210, 225]); pen(MED, BLUE);
+      doc.rect(PX(xs1), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
+      doc.rect(PX(xs0 + E5.wall), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
+      pen(THIN, INK);
+      // side frame and cowl phantoms
+      pen(THIN, ACC, [1.2, 0.6, 0.3, 0.6]); doc.rect(PX(RLw), PZ(0), (RLw - 70) * sP, 25 * sP); pen(THIN, INK);
+      txt('SIDE FRAME', PX(85), PZ(25) + 3, { size: 5, color: ACC, align: 'center' });
+      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3.5), PZ(E5.proud - 8), (E5.outerW + 7) * sP, (75 - E5.proud + 8) * sP);
+      doc.rect(PX(xs1 + 6), PZ(-d - E5.proud - 4), (E5.outerW + 12) * sP, 4 * sP); pen(THIN, INK);
+      txt('PRINTED COWL', PX(E5.xc) - 14, PZ(60), { size: 5, color: CL, align: 'center' });
+      txt('TRANSITION FLANGE', PX(E5.xc), PZ(-d - E5.proud - 4) - 1.5, { size: 5, color: CL, align: 'center' });
+      // dims
+      dimH(PX(0), PX(xs0), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(-d - E5.proud), f0(xs0), { size: 6 });
+      dimH(PX(xs0), PX(xs1), PZ(-d - E5.proud) - 5.5, PZ(-d - E5.proud), PZ(-d - E5.proud), f0(E5.outerW), { size: 6 });
+      dimH(PX(xs1), PX(70), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(0), f0(70 - xs1), { size: 6 });
+      dimV(PZ(-d - E5.proud), PZ(E5.proud), PX(RLw) - 6, PX(xs1), PX(xs1), f0(E5.len), { size: 6 });
+      txt(`${f0(E5.proud)} proud each face`, PX(RLw) - 8, PZ(-d / 2) + 9, { size: 5.2, color: CL, align: 'right' });
+      txt('NOOK', PX(RLw) - 2, PZ(-d - E5.proud) - 2, { size: 5.2, color: CL, align: 'right' });
+      txt('OUTSIDE', PX(RLw) - 2, PZ(25) + 2, { size: 5.2, color: CL, align: 'right' });
+      txt('F1  PLAN SECTION THROUGH THE SLEEVE, LOOKING DOWN  1 : 2.5', 262, 172, { size: 6, bold: true });
+      // F2: notes
+      const nx = 322;
+      [
+        `Item 12: ${E5.wall} thk 316, folded and seam-welded,`,
+        `${E5.outerW} × ${E5.outerH} outside (${E5.slotW} × ${E5.slotH} clear), ${f0(E5.len)} long.`,
+        `H5: ${E5.hole[0]} × ${E5.hole[1]} through BOTH walls of leg 2,`,
+        `${f0(E5.xc - E5.outerW / 2)} off the brick face, top ${f0(E5.top)} below DATUM 0.`,
+        'WELD 1 (with the frame, before coating):',
+        'seal weld all round on both faces, so no',
+        'exhaust air can reach the inside of the leg.',
+        'Coat inside and out with the frame.',
+        'Clear area 12 000 sq mm (about 68 % of Ø150).',
+        'Printed parts (ASA): transition inside on an',
+        'EPDM cord; cowl outside on silicone, outlet',
+        'facing down with stainless insect mesh.',
+      ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
+    }
     if (D.rivnuts.fromTop) {
       const chain = (leg, ys) => `${f0(ys[0])} + ${ys.length - 1} × ${f0(D.rivnuts.pitch)} + ${f0(D.rivnuts.fromTop)} = ${f0(leg.height)}`;
       txt(`LEG 1: ${chain(LL, D.rivnuts.L.ys)}      LEG 2: ${chain(RL, D.rivnuts.R.ys)}   (slab up; bracketed on the drawing)`, 122, 18.5, { size: 6.5, bold: true, align: 'center', color: BLUE });
@@ -693,6 +765,7 @@ function makeFabPdf(jsPDF, D) {
       ['H2', 'Ø9', 'M6 rivnut, outside faces', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length), 'Drill before, fit after coating'],
       ['H3', 'Ø12', 'M10 anchor, base plates', '4', 'All on one line'],
       ['H4', `Ø${D.tabs.holeD}`, '14g screw, ceiling tabs', String(D.tabs.list.length * 2), 'On tab CL, in line with joist'],
+      ...(D.exhaust ? [['H5', `${D.exhaust.hole[0]}×${D.exhaust.hole[1]}`, 'Exhaust sleeve, both walls of leg 2', '2', 'Cut before WELD 1; see detail F']] : []),
     ];
     const tw = cw.reduce((a, b) => a + b);
     txt('HOLE SCHEDULE', x0, y0 - 2, { size: 8, bold: true });
@@ -750,9 +823,9 @@ function makeFabPdf(jsPDF, D) {
     fill(ACC); doc.rect(16, 16, 388, 15, 'F');
     txt(black ? 'ORDER MATTERS:  1 WELD THE FRAME   >>   2 POWDER COAT   >>   3 THEN WELD THE PIPES IN' : 'ORDER MATTERS:  WELD THE FRAME   >>   PASS-THROUGHS   >>   PICKLE & PASSIVATE', 210, 26, { size: 15, bold: true, color: [255, 255, 255], align: 'center' });
     const steps = black ? [
-      ['1', 'CUT & FORM', ['Cut items 1–7 to the parts list.', `Form the 3 ceiling tabs: S-bend ${D.tabs.rise} rise over ${D.tabs.s}, check on a flat.`, 'Deburr all cut ends.'], INK],
-      ['2', 'DRILL', ['H1: 6 × Ø39 through both walls of leg 2.', 'H2: Ø9 rivnut holes in both outside faces.', 'H3: Ø12 in base plates.  H4: Ø7 in tabs.', 'Vent holes if the coater asks.'], INK],
-      ['3', 'WELD 1: THE FRAME', ['Legs to base plates; beam on the legs;', `tabs ${D.tabs.weld} flat on the beam top.`, 'Full seal welds. Check the top of the U', `is straight and the legs are ${f0(LL.height)} / ${f0(RL.height)} to the top.`], INK],
+      ['1', 'CUT & FORM', [`Cut items 1–7${D.exhaust ? ' and 12' : ''} to the parts list.`, `Form the 3 ceiling tabs: S-bend ${D.tabs.rise} rise over ${D.tabs.s}, check on a flat.`, ...(D.exhaust ? ['Fold + seam-weld the exhaust sleeve (item 12).'] : []), 'Deburr all cut ends.'], INK],
+      ['2', 'DRILL', ['H1: 6 × Ø39 through both walls of leg 2.', 'H2: Ø9 rivnut holes in both outside faces.', 'H3: Ø12 in base plates.  H4: Ø7 in tabs.', ...(D.exhaust ? [`H5: ${D.exhaust.hole[0]} × ${D.exhaust.hole[1]} slot, both walls of leg 2.`] : []), 'Vent holes if the coater asks.'], INK],
+      ['3', 'WELD 1: THE FRAME', ['Legs to base plates; beam on the legs;', `tabs ${D.tabs.weld} flat on the beam top.`, ...(D.exhaust ? [`Exhaust sleeve through H5, ${f0(D.exhaust.proud)} proud each face.`] : []), 'Full seal welds. Check the top of the U', `is straight and the legs are ${f0(LL.height)} / ${f0(RL.height)} to the top.`], INK],
       ['4', 'MASK', ['Mask a Ø70 BARE RING around every H1 hole,', 'on both faces of leg 2 (12 rings).', 'Plug H2 holes. Leave H3 / H4 open.', 'NO PIPES FITTED YET.'], BLUE],
       ['5', 'POWDER COAT', ['Abrasive blast, stainless-compatible primer,', 'black powder coat (exterior grade).', 'Cure. Remove masking. Rings stay', 'bare stainless.'], ACC],
       ['6', 'WELD 3a: INSIDE FERRULES', ['On the bench, butt-weld one ferrule to each', `tube (item 7, ${f1(D.pass.tube)} long).`, 'Back-purge, low heat.'], BLUE],

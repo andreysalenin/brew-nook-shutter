@@ -1,5 +1,6 @@
 """Assemble the single-file page. Two variants: CDN importmap (publish) and local importmap (testing)."""
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).parent
 css = (ROOT / 'src/style.css').read_text()
@@ -45,6 +46,17 @@ FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n'
          '&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">')
 
 import json
+# syntax guard: a parse error in the inlined module leaves the page blank, so refuse to write it
+import shutil, subprocess, tempfile
+def _check_syntax(src):
+    if not shutil.which('node'):
+        return
+    with tempfile.NamedTemporaryFile('w', suffix='.mjs', delete=False) as f:
+        f.write(src)
+    r = subprocess.run(['node', '--check', f.name], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit('build.py: the page script does not parse:\n' + r.stderr)
+
 for name, imap in MAPS.items():
     html = f'''<!DOCTYPE html>
 <html lang="en-AU">
@@ -70,5 +82,7 @@ for name, imap in MAPS.items():
 '''
     html = html.replace('__JSPDF_URL__', 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js' if name == 'cdn' else '/node_modules/jspdf/dist/jspdf.umd.min.js')
     out = ROOT / ('index.html' if name == 'cdn' else 'test.html')
+    if name == 'cdn':
+        _check_syntax(js)
     out.write_text(html)
     print(out, len(html))

@@ -893,7 +893,7 @@ function applyHighlight() {
     if (focus && B) {
       const f = B.flow.summary, n0 = (v) => Math.round(v).toLocaleString('en-AU');
       fl.querySelector('[data-k=name]').textContent = focus === 'white' ? 'White piece: ceiling shoe' : 'Black piece: slot transition';
-      fl.querySelector('[data-k=stats]').textContent = `Flow path ${n0(f.length)} mm · section area ${n0(f.areaIn)} → ${n0(f.areaOut)} mm², never outside that range, at most ${(f.maxStep * 100).toFixed(1)} % change per ${Math.round(f.length / 72)} mm · bends no tighter than ${f.minRoverD.toFixed(2)} × the section's depth · ${f.floorFalls ? 'floor falls all the way' : 'check the floor'}`;
+      fl.querySelector('[data-k=stats]').textContent = `Flow path ${n0(f.length)} mm · section area ${n0(f.areaIn)} → ${n0(f.areaOut)} mm², never outside that range, at most ${(f.maxStep * 100).toFixed(1)} % change per ${Math.round(f.length / (B.flow.report.length - 1))} mm · bends no tighter than ${f.minRoverD.toFixed(2)} × the section's depth · ${f.floorFalls ? 'floor falls all the way' : 'check the floor'}`;
     }
   }
   document.querySelectorAll('[data-focus]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.focus === focus)));
@@ -2479,7 +2479,7 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 × 240 slot
 // (12 000 mm², about 68 % of Ø150) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-const EXH = { shoeLen: 0.20, minDrop: 0.078, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, fall: Math.tan(PI / 180) };
+const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -3255,6 +3255,7 @@ function flush() {
   if (heavy || d.has('dump')) buildDump();
   if (heavy || d.has('exhaust')) buildExhaust();
   if (heavy || d.has('dims')) { buildDims(); runChecks(); updateChips(); updateShutterReadout(); }
+  if (heavy || d.has('dims') || d.has('exhaust') || d.has('shutter')) updateOutputs();
   if (heavy || d.has('dims') || d.has('dump') || d.has('exhaust') || d.has('mode')) applyHighlight();
   save();
   requestRender();
@@ -3324,7 +3325,7 @@ function updateShutterReadout() {
       ),
       h('p', { class: 'note' }, L.mount === 'face' ? `Tell the shutter company: face-fit side frames screwed onto two stainless posts (30 mm overlap, M6 rivnuts provided), headbox outside above the opening, held only by its end caps on the side frames (no wall clips); manual ${L.spring ? 'spring-balanced with key lock' : 'drive'}. Clear width ${Math.round(L.clearW * 1000)} mm between the frames.` : `Tell the shutter company: reveal-fit, guides to the floor both sides, standard bottom bar. Clear width ${Math.round(L.clearW * 1000)} mm between ${L.leftPost ? 'a 75 × 75 post on the left, wedged into the corner (slab and ceiling fixed, not fixed to the wall)' : L.mount === 'portal' ? 'the portal frame post on the left' : 'a 50 × 50 × 3 aluminium jamb on the left (anchored through the weatherboard into brick)'} and the 75 × 75 post on the right.`),
     );
-    if (j && L.uBeam) js.append(h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: (e) => exportFabPdf(e.currentTarget) }, 'Download U-frame drawings (A3 PDF)')));
+    if (j && L.uBeam) js.append(h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Fabrication drawings → Outputs')));
   }
   document.querySelectorAll('#mountSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === cfg.shutter.mount)));
   const fr = document.getElementById('frameRow');
@@ -3521,7 +3522,7 @@ async function exportPrints(btn) {
   const P = exhaustPrints;
   if (!P) return;
   const old = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = 'Building the print files…'; }
+  if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Building the print files…'; }
   try {
     const tag = { pvc: 'DN150-PVC', pvc100: 'DN100-PVC', flex: 'flex-150' }[P.route] || P.route;
     const parts = [
@@ -3560,14 +3561,14 @@ async function exportPrints(btn) {
   } catch (e) {
     if (btn) btn.textContent = 'Export failed: ' + e.message;
   } finally {
-    if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 3000);
+    if (btn) setTimeout(() => { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }, 3000);
   }
 }
 async function exportFabPdf(btn) {
   const D = fabData();
   if (!D) return;
   const old = btn?.textContent;
-  if (btn) { btn.disabled = true; btn.textContent = 'Drawing the sheets…'; }
+  if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Drawing the sheets…'; }
   try {
     const jsPDF = await loadJsPdf();
     D.views = renderUFrameViews();
@@ -3577,7 +3578,7 @@ async function exportFabPdf(btn) {
   } catch (e) {
     if (btn) btn.textContent = 'PDF failed: ' + e.message;
   } finally {
-    if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 2500);
+    if (btn) setTimeout(() => { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; }, 2500);
   }
 }
 window.__fab = { fabData, loadJsPdf, renderUFrameViews, makeFabPdf: (...a) => makeFabPdf(...a) };
@@ -3588,7 +3589,10 @@ function buildPanel() {
   root.replaceChildren();
 
   // Checks
+  const ta = h('textarea', { id: 'cfgText', spellcheck: 'false', 'aria-label': 'Settings as text' });
+  const toast = h('div', { class: 'toast', id: 'toast', role: 'status' });
   root.append(section('checks', 'Checks', 'clashes and drainage', true, h('div', { class: 'issues', id: 'issues' })));
+  root.append(section('outputs', 'Outputs', 'drawings, print files, settings', false, buildOutputs(ta, toast)));
 
   // Shutter
   const sw = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Shutter colour' });
@@ -3714,16 +3718,14 @@ function buildPanel() {
       h('div', { class: 'item-top' }, h('b', {}, 'Bathroom exhaust'), h('small', {}, 'Ø150 from the ceiling vent')),
       selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['pvc100', 'DN100 PVC pipe (Ø110), slimmer'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); buildModeButtons(); }),
       h('p', { class: 'note' }, 'A white printed shoe at the ceiling turns it towards the brick; a black printed transition takes it through a sleeve in the top of the brick-side leg (option C only), out a printed cowl.'),
-      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: (e) => exportPrints(e.currentTarget) }, 'Download the 3 prints (STEP + STL)')),
+      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => openOutputs() }, 'Print files → Outputs')),
     ),
     h('div', { class: 'items', id: 'itemsList' }),
   ]));
   renderItems();
 
   // View & save
-  const ta = h('textarea', { id: 'cfgText', spellcheck: 'false', 'aria-label': 'Settings as text' });
-  const toast = h('div', { class: 'toast', id: 'toast', role: 'status' });
-  root.append(section('view', 'View and save', null, false, [
+  root.append(section('view', 'View', null, false, [
     h('div', { class: 'checks' },
       checkbox('vLeft', 'Hide left wall', () => cfg.view.hideLeft, (v) => { cfg.view.hideLeft = v; schedule('room'); }),
       checkbox('vRight', 'Hide right wall', () => cfg.view.hideRight, (v) => { cfg.view.hideRight = v; schedule('room'); }),
@@ -3732,23 +3734,106 @@ function buildPanel() {
       checkbox('vSlope', 'Fall arrow', () => cfg.view.slope, (v) => { cfg.view.slope = v; schedule('dims'); }),
       checkbox('vCtx', 'Fence and air-con', () => cfg.view.context, (v) => { cfg.view.context = v; schedule('room'); }),
     ),
-    h('p', { class: 'note' }, 'Changes are kept in this browser automatically. Copy the settings to move them to another device.'),
-    h('div', { class: 'btns' },
-      h('button', { type: 'button', class: 'btn', onclick: async () => {
-        const txt = JSON.stringify(cfg);
-        ta.value = txt;
-        try { await navigator.clipboard.writeText(txt); toast.textContent = 'Settings copied.'; } catch { ta.select(); toast.textContent = 'Copy the text below.'; }
-      } }, 'Copy settings'),
-      h('button', { type: 'button', class: 'btn', onclick: () => {
-        try { cfg = migrate(JSON.parse(ta.value)); buildPanel(); schedule('all'); toast.textContent = 'Settings loaded.'; } catch { toast.textContent = 'That text is not a valid settings block.'; }
-      } }, 'Load pasted'),
-      h('button', { type: 'button', class: 'btn', onclick: () => { cfg = defaults(); buildPanel(); schedule('all'); toast.textContent = 'Back to the layout from your photos.'; } }, 'Reset'),
-    ),
-    ta, toast,
   ]));
   updateShutterReadout();
+  updateOutputs();
+  requestAnimationFrame(() => requestAnimationFrame(() => updateOutputs()));
 }
 
+/* ---------- Outputs: everything you can take away ---------- */
+function openOutputs() {
+  const d = document.getElementById('sec-outputs');
+  if (!d) return;
+  d.open = true;
+  if (window.matchMedia('(max-width: 820px)').matches) openPanelMobile();
+  setTimeout(() => d.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }), 60);
+}
+function outCard(id, title, fmt, desc) {
+  return h('div', { class: 'out-card', id: 'out-' + id },
+    h('div', { class: 'out-head' }, h('b', {}, title), h('span', { class: 'out-fmt' }, fmt)),
+    h('p', { class: 'note' }, desc),
+    h('div', { class: 'out-meta', 'data-meta': '' }),
+    h('div', { class: 'btns', 'data-btns': '' }));
+}
+function buildOutputs(ta, toast) {
+  const wrap = h('div', { class: 'outputs' },
+    outCard('pdf', 'U-frame fabrication drawings', 'A3 PDF', 'Five sheets for the fabricator: general arrangement, details, drilling and rivnuts, the weld → powder coat → weld sequence, and 3D views. Drawn from the model as it stands.'),
+    outCard('prints', 'Exhaust print files', 'STEP + STL', 'The white ceiling shoe, the black slot transition and the outlet cowl, as closed solids for CAD (STEP) and the slicer (STL), with a README of print notes. In one zip.'),
+    outCard('snap', 'Picture of this view', 'PNG', 'The 3D view exactly as it is on screen now, at twice the screen resolution.'),
+    outCard('cfg', 'Settings', 'JSON', 'Everything you have set here: sizes, mount, colours, gear and its places. Kept in this browser automatically; save a file to keep it safe or to open it on another device.'));
+  const q = (id, sel) => wrap.querySelector(`#out-${id} [${sel}]`);
+  const btn = (label, fn, primary) => h('button', { type: 'button', class: 'btn' + (primary ? ' primary' : ''), onclick: (e) => fn(e.currentTarget) }, label);
+  q('pdf', 'data-btns').append(btn('Download drawings', (b) => exportFabPdf(b), true));
+  q('prints', 'data-btns').append(btn('Download print files', (b) => exportPrints(b), true));
+  q('snap', 'data-btns').append(btn('Save picture', (b) => exportSnapshot(b), true));
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    try { cfg = migrate(JSON.parse(await f.text())); cfg.view.focus = null; buildPanel(); buildModeButtons(); schedule('all'); document.getElementById('toast').textContent = `Loaded ${f.name}.`; }
+    catch { document.getElementById('toast').textContent = 'That file is not a settings file from this planner.'; }
+    e.target.value = '';
+  } });
+  q('cfg', 'data-btns').append(
+    btn('Save settings file', async (b) => {
+      const r = await saveFile(`brew-nook-settings-${new Date().toISOString().slice(0, 10)}.json`, new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' }));
+      toast.textContent = r === 'declined' ? 'Not saved.' : 'Settings saved.';
+    }, true),
+    btn('Open settings file', () => file.click()),
+    file,
+  );
+  wrap.querySelector('#out-cfg').append(
+    h('details', { class: 'out-more' }, h('summary', {}, 'Copy, paste or reset'),
+      h('div', { class: 'btns' },
+        btn('Copy as text', async () => { const txt = JSON.stringify(cfg); ta.value = txt; try { await navigator.clipboard.writeText(txt); toast.textContent = 'Settings copied.'; } catch { ta.select(); toast.textContent = 'Copy the text below.'; } }),
+        btn('Load pasted text', () => { try { cfg = migrate(JSON.parse(ta.value)); cfg.view.focus = null; buildPanel(); buildModeButtons(); schedule('all'); toast.textContent = 'Settings loaded.'; } catch { toast.textContent = 'That text is not a valid settings block.'; } }),
+        btn('Reset to the measured layout', () => { cfg = defaults(); buildPanel(); buildModeButtons(); schedule('all'); toast.textContent = 'Back to the layout from your photos.'; }),
+      ), ta),
+    toast);
+  return wrap;
+}
+// keep the cards' details and availability current
+function updateOutputs() {
+  const L = layout, set = (id, lines, avail, why) => {
+    const card = document.getElementById('out-' + id);
+    if (!card) return;
+    card.classList.toggle('off', !avail);
+    card.querySelectorAll('[data-btns] button').forEach((b) => { if (!b.dataset.busy) b.disabled = !avail; });
+    card.querySelector('[data-meta]').replaceChildren(...(avail ? lines : [why]).map((t) => h('span', {}, t)));
+  };
+  const D = L?.uBeam && L.dumpJamb ? fabData() : null;
+  set('pdf', D ? [`Legs ${Math.round(D.leftLeg.height)} / ${Math.round(D.rightLeg.height)} to the top of the U`, `${D.finish === 'black' ? 'Black powder coat, bare rings at the ports' : 'Bare 316'}`, `${D.exhaust ? 'With the exhaust sleeve (H5)' : 'No exhaust sleeve'}`] : [], !!D, 'Only for mount C, the stainless U frame.');
+  const P = exhaustPrints;
+  const part = (B, name) => { const m = solidMM(B), e = [0, 1, 2].map((k) => Math.round(Math.max(...m.v.map((v) => v[k])))); return `${name}: ${e[2]} × ${e[0]} × ${e[1]} mm, ${Math.round(B.check().volume * 1e6)} cm³`; };
+  set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cowl'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P, 'Choose a ducted exhaust (Equipment → Bathroom exhaust) with mount C.');
+  set('snap', [`${renderer.domElement.width * 2} × ${renderer.domElement.height * 2} px`], true);
+  set('cfg', [`Settings version ${cfg.v}`], true);
+}
+async function exportSnapshot(btn) {
+  const old = btn?.textContent;
+  if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Rendering…'; }
+  const pr = renderer.getPixelRatio();
+  try {
+    renderer.setPixelRatio(pr * 2);
+    renderer.setSize(renderer.domElement.clientWidth, renderer.domElement.clientHeight, false);
+    renderer.render(scene, camera);
+    const src = renderer.domElement, c = document.createElement('canvas');
+    c.width = src.width; c.height = src.height;
+    const g = c.getContext('2d');
+    g.fillStyle = getComputedStyle(document.querySelector('main') || document.body).backgroundColor || '#d8d6d0';
+    if (g.fillStyle === 'rgba(0, 0, 0, 0)' || g.fillStyle === '#000000') g.fillStyle = '#d8d6d0';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(src, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const r = await saveFile(`brew-nook-${activeView || 'view'}-${new Date().toISOString().slice(0, 10)}.png`, blob);
+    if (btn) btn.textContent = r === 'declined' ? 'Not saved' : 'Saved';
+  } catch (e) {
+    if (btn) btn.textContent = 'Failed: ' + e.message;
+  } finally {
+    renderer.setPixelRatio(pr);
+    renderer.setSize(renderer.domElement.clientWidth, renderer.domElement.clientHeight, false);
+    requestRender();
+    if (btn) setTimeout(() => { delete btn.dataset.busy; btn.disabled = false; btn.textContent = old; updateOutputs(); }, 2200);
+  }
+}
 function rackSection(key) {
   const spec = RACK_SPECS[RACK_KEYS[key]];
   const r = cfg.racks[key];
@@ -3883,6 +3968,7 @@ function openPanelMobile() {
   panelToggle.setAttribute('aria-expanded', 'true');
   panelToggle.textContent = 'Hide';
 }
+document.getElementById('outputsBtn')?.addEventListener('click', () => openOutputs());
 panelToggle.addEventListener('click', () => {
   const open = !panel.classList.contains('open');
   panel.classList.toggle('open', open);
@@ -4141,7 +4227,7 @@ function start(data) {
   resize();
   goView('overview', true);
   requestAnimationFrame(loop);
-  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), setShoeLen: (v) => { EXH.shoeLen = v; }, setDrop: (v) => { EXH.minDrop = v; }, issues, goView, schedule, renderer, scene, camera, controls };
+  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), setShoeLen: (v) => { EXH.shoeLen = v; }, updateOutputs: () => updateOutputs(), setDrop: (v) => { EXH.minDrop = v; }, issues, goView, schedule, renderer, scene, camera, controls };
 }
 
 window.claude?.hot?.snapshot?.(() => ({ cfg }));

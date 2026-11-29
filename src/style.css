@@ -370,3 +370,17 @@ textarea {
 .legend .sw.fix { background: #00a8f0; }
 .legend .sw.shut { background: #8a96a3; opacity: 0.55; border: 1px solid #8a96a3; }
 .dock { gap: 10px; }
+
+/* Outputs */
+.head-btns { display: flex; gap: 8px; align-items: center; }
+.outputs { display: grid; gap: 10px; }
+.out-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: color-mix(in srgb, var(--surface) 92%, transparent); }
+.out-card.off { opacity: 0.62; }
+.out-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.out-fmt { font: 600 11px/1 var(--mono, ui-monospace, monospace); letter-spacing: 0.02em; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--line); white-space: nowrap; }
+.out-card .note { margin: 6px 0; }
+.out-meta { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted, #6b7178); margin-bottom: 8px; }
+.out-more { margin-top: 8px; }
+.out-more summary { cursor: pointer; font-size: 13px; }
+.out-more textarea { width: 100%; min-height: 70px; margin-top: 6px; }
+.sec { scroll-margin-top: 72px; }

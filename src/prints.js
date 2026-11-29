@@ -243,44 +243,135 @@ function ductSummary(rep, Hfloor = 0.7) {
   return { length: rep[rep.length - 1].s * 1000, areaIn: a[0], areaOut: a[a.length - 1], areaMin: Math.min(...a), areaMax: Math.max(...a), maxStep: Math.max(...a.slice(1).map((v, i) => Math.abs(v - a[i]) / a[i])), minRoverD: rd.length ? Math.min(...rd) : Infinity, maxAspect: Math.max(...rep.map((r) => Math.max(r.w / r.h, r.h / r.w))), floorFalls: fallOK };
 }
 
+/* ---- smooth (C2) paths from turning angles ----
+   The centre line is described by its pitch θ(u) and heading ψ(u) along its length (u = 0…1), built from
+   smootherstep 6u⁵−15u⁴+10u³ and the bell 64u³(1−u)³. Both are C2, so the direction, the curvature and the
+   rate of change of curvature are all continuous: no kinks anywhere, and the curvature fades to zero where the
+   path meets a straight spigot or pipe. The few free numbers (length, turn share, heading) are solved so the
+   path lands exactly on the next part. */
+const sm5 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * x * (x * (6 * x - 15) + 10); };
+const bell = (x) => (x <= 0 || x >= 1 ? 0 : 64 * x ** 3 * (1 - x) ** 3);
+// a turn whose rate rises smoothly, holds, then falls smoothly (a C2 "trapezoid"): curvature peaks at only
+// ~1.3 × its mean instead of ~1.9 × for a plain smootherstep, which matters in the tight space under the ceiling
+const TURN = (() => {
+  const e = 0.25, n = 2000, g = (x) => sm5(x / e) * sm5((1 - x) / e), c = [0];
+  for (let i = 1; i <= n; i++) c.push(c[i - 1] + (g((i - 0.5) / n)) / n);
+  const tot = c[n];
+  return (x) => { if (x <= 0) return 0; if (x >= 1) return 1; const f = x * n, i = Math.floor(f); return (c[i] + (c[i + 1] - c[i]) * (f - i)) / tot; };
+})();
+function anglePath(P0, L, theta, psi, n = 2400) {
+  const dir = (u) => { const t = theta(u), p = psi(u); return [Math.cos(t) * Math.sin(p), Math.sin(t), Math.cos(t) * Math.cos(p)]; };
+  const pts = [P0.slice()], ds = L / n;
+  let P = P0.slice();
+  for (let i = 0; i < n; i++) { // midpoint rule
+    const d = dir((i + 0.5) / n);
+    P = vadd(P, vmul(d, ds)); pts.push(P);
+  }
+  const at = (s) => {
+    const u = Math.min(1, Math.max(0, s)), i = Math.min(n - 1, Math.floor(u * n)), f = u * n - i;
+    const C = vadd(pts[i], vmul(vsub(pts[i + 1], pts[i]), f));
+    const T = norm(dir(u)), e = 1e-4;
+    const Ta = norm(dir(Math.max(0, u - e))), Tb = norm(dir(Math.min(1, u + e)));
+    const K = vmul(vsub(Tb, Ta), 1 / (L * (Math.min(1, u + e) - Math.max(0, u - e))));
+    return { C, T, K };
+  };
+  return { at, L, end: P, dir };
+}
+// Newton on a few unknowns so the path's end lands on the target
+function solve(f, x0, target, iters = 30) {
+  let x = x0.slice();
+  for (let it = 0; it < iters; it++) {
+    const r = vsub(f(x), target);
+    if (Math.hypot(...r) < 1e-7) break;
+    const J = x.map((_, j) => { const d = x.slice(); const hgt = 1e-5 * Math.max(1, Math.abs(x[j])); d[j] += hgt; return vmul(vsub(f(d), f(x)), 1 / hgt); });
+    // solve J^T columns (3×3): J[j] is the column for unknown j
+    const A = [[J[0][0], J[1][0], J[2][0]], [J[0][1], J[1][1], J[2][1]], [J[0][2], J[1][2], J[2][2]]];
+    const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const D = det(A);
+    if (Math.abs(D) < 1e-14) break;
+    const dx = [0, 1, 2].map((c) => det(A.map((row, ri) => row.map((v, ci) => (ci === c ? -r[ri] : v)))) / D);
+    const step = Math.min(1, 0.5 / Math.max(1e-9, Math.hypot(...dx)));
+    x = x.map((v, i) => v + dx[i] * step);
+  }
+  return x;
+}
+// rings along a path with smooth shape schedules (no limits applied here: they are chosen to satisfy them)
+function smoothRings(path, M, N, frame, shape, tOf) {
+  const F = [], inner = [], outer = [], rep = [];
+  for (let i = 0; i <= M; i++) {
+    const u = i / M, q = path.at(u);
+    let Wd;
+    if (frame.transport) Wd = i ? norm(vsub(F[i - 1].Wd, vmul(q.T, vdot(F[i - 1].Wd, q.T)))) : norm(vsub(frame.W0, vmul(q.T, vdot(frame.W0, q.T))));
+    else Wd = frameAt(q.T).Wd;
+    const f = { ...q, Wd, Hd: cross(q.T, Wd) };
+    F.push(f);
+    const { w, h, n, A } = shape(u), t = tOf(u);
+    inner.push(seRing(q.C, Wd, f.Hd, w, h, n, N, frame.phase || 0));
+    outer.push(seRing(q.C, Wd, f.Hd, w + t, h + t, n, N, frame.phase || 0));
+    const ka = Math.hypot(...q.K), Nk = ka > 1e-6 ? vmul(q.K, 1 / ka) : [0, 0, 0];
+    const dep = 2 * Math.hypot(w * vdot(Nk, Wd), h * vdot(Nk, f.Hd));
+    const inside = ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity;
+    rep.push({ s: u * path.L, area: A, w: 2 * w, h: 2 * h, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside, floor: Math.min(...inner[i].map((p) => p[1])), top: Math.max(...outer[i].map((p) => p[1])), Hy: f.Hd[1] });
+  }
+  return { F, inner, outer, report: rep };
+}
+
 /* PRINT 1: the ceiling shoe (white). A 3 mm flange on the ceiling over the old grille, a spigot up into the
-   bathroom duct, and a duct that turns the air from straight down to forward while it moves across to the brick,
-   ending in a socket for the pipe (with a stop that the pipe end butts against, so the bore stays flush). */
+   bathroom duct, and a duct whose centre line turns smoothly from straight down to the pipe axis while it moves
+   across to the brick. The section stays round at both ends and flattens (an ellipse, never more than ~2.8:1)
+   only as far as the bend needs, with its area easing from the duct's to the pipe's. Ends in a socket with a stop
+   for the PVC, or a spigot for the flex. */
 function shoeSolid(p) {
   const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
-  const N = 96, M = 72;
-  const T0 = [0, -1, 0], T1 = norm([0, -fall, 1]);
-  const P = [xv, H - tf, zv], Q = [xe, ye, zE];
-  // the path: a short straight drop, a quarter turn from down to forward-and-towards-the-brick (beta), then one
-  // gentle bend in plan that straightens it onto the pipe axis
-  const lead = p.lead ?? 0.006, beta = p.beta ?? Math.PI / 4;
-  const Tm = norm([Math.sign(xe - xv) * Math.sin(beta), 0, Math.cos(beta)]);
-  const Pv = [xv, P[1] - lead, zv];
-  const R0 = Pv[1] - ye, kc = 0.5523;
-  let Mp = vadd(vadd(Pv, [0, -R0, 0]), vmul(Tm, R0));
-  Mp[1] = ye + Math.max(0, zE - Mp[2]) * Math.tan(Math.asin(T1[1] < 0 ? -T1[1] : 0));
-  const R = Pv[1] - Mp[1];
-  Mp = vadd(vadd(Pv, [0, -R, 0]), vmul(Tm, R));
-  const segs = [[Pv, vadd(Pv, [0, -kc * R, 0]), vsub(Mp, vmul(Tm, kc * R)), Mp]];
-  const g = dist(Mp, Q) * 0.42;
-  segs.push([Mp, vadd(Mp, vmul(Tm, g)), vsub(Q, vmul(T1, g)), Q]);
-  const path = flowPath(P, T0, lead, segs);
-  const Wd0 = norm(cross(Tm, T0)); // across the turn
+  const N = 96, M = 96;
+  const P0 = [xv, H - tf, zv];
+  const thEnd = -Math.atan(fall);
+  const sx = Math.sign(xe - xv) || 1;
+  // unknowns: L (length), a (share of the length used to turn down→level), b (heading towards the brick at the start)
+  const mk = ([L, a, b]) => {
+    const aa = Math.min(0.95, Math.max(0.2, a));
+    return anglePath(P0, Math.max(0.05, L), (u) => -Math.PI / 2 + (Math.PI / 2 + thEnd) * TURN(u / aa), (u) => sx * b * (1 - sm5((u - aa) / (1 - aa))), 600);
+  };
+  const target = [xe, ye, zE];
+  const x = solve((v) => mk(v).end, [Math.abs(zE - zv) + 0.6 * (P0[1] - ye), 0.45, 0.7], target);
+  const path = mk(x), pathFine = anglePath(P0, Math.max(0.05, x[0]), (u) => -Math.PI / 2 + (Math.PI / 2 + thEnd) * TURN(u / Math.min(0.95, Math.max(0.2, x[1]))), (u) => { const aa = Math.min(0.95, Math.max(0.2, x[1])); return sx * x[2] * (1 - sm5((u - aa) / (1 - aa))); });
   const A0 = Math.PI * spIn * spIn, A1 = Math.PI * riEnd * riEnd;
+  // a reduction happens within the turn (so the floor never dips below the pipe's invert); an enlargement after it
+  const aT = Math.min(0.95, Math.max(0.2, x[1]));
+  const Au = (u) => A0 + (A1 - A0) * (A1 < A0 ? sm5(u / (aT * 1.1)) : sm5(u));
   const tEnd = mode === 'socket' ? rSock + t - riEnd : t;
-  const sched = (s) => (A1 < A0 ? smooth01(s / 0.6) : smooth01(s)); // contract early (it eases the bend), expand late
-  const D = ductRings({
-    path, M, N, phase: 0, transport: true, W0: Wd0,
-    A: (s) => A0 + (A1 - A0) * sched(s), n: () => 2,
-    h0: (s) => { const r = Math.sqrt((A0 + (A1 - A0) * sched(s)) / Math.PI); return r; },
-    fixed: (s) => s === 0 || s === 1,
-    t: (s) => t + (tEnd - t) * smooth01((s - 0.8) / 0.2),
-    yMax: H - tf - 0.0008, ceilFrom: 1, aspect: p.aspect ?? 2.6, RD: 0.8,
-  });
+  const tOf = (u) => t + (tEnd - t) * sm5((u - 0.8) / 0.2);
+  // where the turn is tightest: the flattening bell is centred there
+  let uK = 0, kMax = 0;
+  const ks = Array.from({ length: 201 }, (_, i) => Math.hypot(...pathFine.at(i / 200).K));
+  kMax = Math.max(...ks.slice(1, 200));
+  uK = ks.findIndex((k, i) => i > 0 && k >= 0.9 * kMax) / 200;          // where the turn reaches its full rate
+  let uK2 = uK; for (let i = 200; i > 0; i--) if (ks[i] >= 0.9 * kMax && i / 200 < aT + 0.05) { uK2 = i / 200; break; } // and where it starts to ease off
+  // flattening: rises (C2) from round at the ceiling to full by the time the turn is at full rate, holds through
+  // the turn, then eases back to round over `ext` of the length
+  const shapeFor = (arMax, ext) => (u) => {
+    const e0 = uK2, e1 = Math.min(0.98, uK2 + ext);
+    const P = sm5(u / Math.max(0.04, uK)) * (1 - sm5((u - e0) / (e1 - e0)));
+    const ar = 1 + (arMax - 1) * P, A = Au(u);
+    const r = Math.sqrt(A / Math.PI);
+    return { w: r * Math.sqrt(ar), h: r / Math.sqrt(ar), n: 2, A };
+  };
+  // choose the flattening (aspect and extent) that keeps a 4 mm inside radius everywhere, the outer wall under the
+  // ceiling, and then gives the gentlest bend for the least flattening
+  const yMax = H - tf - 0.0008, frame = { transport: true, W0: norm(cross([sx * Math.sin(x[2]), 0, Math.cos(x[2])], [0, -1, 0])) };
+  let best = null;
+  for (let arMax = 1; arMax <= 2.81; arMax += 0.1) for (const half of [0.12, 0.18, 0.24, 0.32, 0.4]) {
+    const R = smoothRings(pathFine, 48, 32, frame, shapeFor(arMax, half), tOf).report;
+    const ok = R.every((q, i) => q.inside >= 0.004 && (i === 0 || q.top <= yMax));
+    const rd = Math.min(...R.filter((q) => isFinite(q.R) && q.dep > 1e-4).map((q) => q.R / q.dep));
+    const score = (ok ? 10 : 0) + Math.min(rd, 0.8) - 0.03 * arMax;
+    if (!best || score > best.score) best = { score, arMax, half, ok, rd };
+  }
+  const D = smoothRings(pathFine, M, N, frame, shapeFor(best.arMax, best.half), tOf);
+  globalThis.__dbg = { x, uK, best, rows: D.F.filter((_, i) => i % 8 === 0).map((f, i) => { const ka = Math.hypot(...f.K); const Nk = vmul(f.K, 1 / (ka || 1)); return [i * 8, Math.round(1000 / ka), +vdot(Nk, f.Hd).toFixed(2), +vdot(Nk, f.Wd).toFixed(2), f.T.map((v) => +v.toFixed(2))]; }) };
   const B = new SolidBuilder();
-  // flange, top face (with the spigot), its edge and its underside (with the body)
   const FO = rrOffsets(flange, flange, 0.014, 0.014);
-  const fTop = FO.map(([x, y]) => [xv + x, H, zv - y]), fBot = FO.map(([x, y]) => [xv + x, H - tf, zv - y]);
+  const fTop = FO.map(([a, b]) => [xv + a, H, zv - b]), fBot = FO.map(([a, b]) => [xv + a, H - tf, zv - b]);
   const f0 = D.F[0], cAt = (y, r) => seRing([xv, y, zv], f0.Wd, f0.Hd, r, r, 2, N, 0);
   const sO0 = cAt(H, spOut), sO1 = cAt(H + hs, spOut), sI1 = cAt(H + hs, spIn);
   B.face(fTop, [sO0], [0, 1, 0]);
@@ -290,62 +381,60 @@ function shoeSolid(p) {
   B.annulus(sO1, sI1, [0, 1, 0]);
   B.strip(sI1, D.inner[0], -1);
   for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
-  // outlet: socket with a pipe stop, or a plain spigot for the flex
   const qE = D.F[M], oE = D.outer[M], iE = D.inner[M];
   const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(qE.T, d)));
   if (mode === 'socket') {
     const sk = seRing(qE.C, qE.Wd, qE.Hd, rSock, rSock, 2, N, 0);
-    B.annulus(iE, sk, qE.T);                        // the stop the pipe end butts against
+    B.annulus(iE, sk, qE.T);
     const sk1 = mv(sk, sockLen), oE1 = mv(oE, sockLen);
     B.strip(sk, sk1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, sk1, qE.T);
   } else {
     const iE1 = mv(iE, sockLen), oE1 = mv(oE, sockLen);
     B.strip(iE, iE1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, iE1, qE.T);
   }
-  B.flow = { centre: Array.from({ length: 61 }, (_, i) => path.at(i / 60).C), rings: D.inner.filter((_, i) => i % 6 === 0), report: D.report, summary: { ...ductSummary(D.report), hardMiss: D.hardMiss }, D };
+  const summ = ductSummary(D.report);
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => pathFine.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, hardOK: best.ok, aspectPlan: best.arMax, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 
 /* PRINT 2: the slot transition (black). From the pipe (a socket with a stop, or a spigot for the flex) along a
-   path into the 50 × 240 slot, area running smoothly from the pipe's to the slot's, then a flange that stops on the
-   sleeve end and a spigot that goes into the sleeve. */
+   smooth S-path into the 50 × 240 slot; the section morphs from round to a rounded rectangle (superellipse
+   exponent 2 → 10) with its area easing from the pipe's to the slot's. Then a flange that stops on the sleeve end
+   and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
-  const N = RR_N, M = 64;
+  const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
   const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
   const cx = S.xc, cy = (S.y0 + S.y1) / 2;
-  const T0 = norm([0, -fall, 1]), T1 = [0, 0, 1];
-  const P = [xr, yT, zT], Q = [cx, cy, zF0];
-  const path = flowPath(P, T0, 0, [[P, vadd(P, vmul(T0, 0.42 * (zF0 - zT))), vsub(Q, vmul(T1, 0.42 * (zF0 - zT))), Q]]);
+  const P0 = [xr, yT, zT], th0 = -Math.atan(fall);
+  // pitch eases from the pipe's fall to level with an S-bump; heading is an S-bump: unknowns L, pitch bump, heading bump
+  const mk = ([L, a, b]) => anglePath(P0, Math.max(0.05, L), (u) => th0 * (1 - sm5(u)) + a * bell(u), (u) => b * bell(u), 600);
+  const x = solve((v) => mk(v).end, [zF0 - zT, -0.3, 0.2], [cx, cy, zF0]);
+  const path = anglePath(P0, Math.max(0.05, x[0]), (u) => th0 * (1 - sm5(u)) + x[1] * bell(u), (u) => x[2] * bell(u));
   const r0 = mode === 'socket' ? riPipe : 0.0715;
   const A0 = Math.PI * r0 * r0, A1 = seK(nS) * wI * hI;
+  const shape = (u) => { const e = sm5(u), n = 2 + (nS - 2) * e, A = A0 + (A1 - A0) * e, h = r0 + (hI - r0) * e; return { w: A / (seK(n) * h), h, n, A }; };
   const tStart = mode === 'socket' ? rSock + t - r0 : t;
-  const D = ductRings({
-    path, M, N, phase: Math.PI / 2,
-    A: (s) => A0 + (A1 - A0) * smooth01(s), n: (s) => 2 + (nS - 2) * smooth01((s - 0.1) / 0.85),
-    h0: (s) => r0 + (hI - r0) * smooth01(s), fixed: (s) => s === 0 || s === 1,
-    t: (s) => t + (tStart - t) * (1 - smooth01(s / 0.2)), aspect: 6, RD: 0.8,
-  });
+  const D = smoothRings(path, M, N, { transport: false, phase: Math.PI / 2 }, shape, (u) => t + (tStart - t) * (1 - sm5(u / 0.2)));
   const B = new SolidBuilder();
   const q0 = D.F[0], i0 = D.inner[0], o0 = D.outer[0];
   const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(q0.T, d)));
   if (mode === 'socket') {
     const sk = seRing(q0.C, q0.Wd, q0.Hd, rSock, rSock, 2, N, Math.PI / 2);
     const sk1 = mv(sk, -sockLen), o1 = mv(o0, -sockLen);
-    B.annulus(sk, i0, vmul(q0.T, -1));             // the stop
+    B.annulus(sk, i0, vmul(q0.T, -1));
     B.strip(sk1, sk, -1); B.strip(o1, o0, 1); B.annulus(o1, sk1, vmul(q0.T, -1));
   } else {
     const i1 = mv(i0, -sockLen), o1 = mv(o0, -sockLen);
     B.strip(i1, i0, -1); B.strip(o1, o0, 1); B.annulus(o1, i1, vmul(q0.T, -1));
   }
   for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
-  // flange and spigot
   const fx0 = S.x0 - 0.006, fx1 = Math.min(W - 0.004, S.x1 + 0.006);
   const FO = rrOffsets(fx1 - fx0, (S.y1 - S.y0) + 0.016, 0.006, 0.006), fcx = (fx0 + fx1) / 2;
   const F0 = placeRing(FO, fcx, cy, zF0), F1 = placeRing(FO, fcx, cy, zF1);
-  const lastO = D.outer[M], lastI = D.inner[M];
-  B.annulus(lastO, F0, [0, 0, -1]);
+  B.annulus(D.outer[M], F0, [0, 0, -1]);
   B.strip(F0, F1, 1);
   const Z = (z) => [cx, cy, z];
   const S0 = seRing(Z(zF1), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2), S1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2);
@@ -353,8 +442,10 @@ function transitionSolid(p) {
   B.annulus(F1, S0, [0, 0, 1]);
   B.strip(S0, S1, 1);
   B.annulus(S1, I1, [0, 0, 1]);
-  B.strip(lastI, I1, -1);
-  B.flow = { centre: Array.from({ length: 61 }, (_, i) => path.at(i / 60).C), rings: D.inner.filter((_, i) => i % 6 === 0), report: D.report, summary: ductSummary(D.report) };
+  B.strip(D.inner[M], I1, -1);
+  const summ = ductSummary(D.report);
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => path.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, hardOK: D.report.every((q) => q.inside >= 0.004), minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 

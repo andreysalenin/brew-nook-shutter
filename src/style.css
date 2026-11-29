@@ -364,6 +364,7 @@ textarea {
   font-size: 12px; pointer-events: auto;
 }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+#flowLegend small { flex-basis: 100%; color: var(--muted, #6b7178); font-size: 12px; line-height: 1.35; }
 .legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .legend .sw.struct { background: #ff6a13; }
 .legend .sw.fix { background: #00a8f0; }

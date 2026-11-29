@@ -374,6 +374,7 @@ textarea {
   font-size: 12px; pointer-events: auto;
 }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+#flowLegend small { flex-basis: 100%; color: var(--muted, #6b7178); font-size: 12px; line-height: 1.35; }
 .legend .sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .legend .sw.struct { background: #ff6a13; }
 .legend .sw.fix { background: #00a8f0; }
@@ -401,6 +402,12 @@ textarea {
         <p>Drag to orbit, scroll or pinch to zoom toward the pointer, right-drag to pan. Double-click anything to zoom in on it. WASD to walk, Q/E down/up, Shift to go faster.</p>
       </div>
       <div class="chips" id="chips"></div>
+      <div class="legend" id="flowLegend" hidden>
+        <b data-k="name"></b>
+        <span><i class="sw struct"></i>Flow path (centre line)</span>
+        <span><i class="sw fix"></i>Sections across it, area held smooth</span>
+        <small data-k="stats"></small>
+      </div>
       <div class="legend" id="mountLegend" hidden>
         <span><i class="sw struct"></i>Posts, jambs and brackets</span>
         <span><i class="sw fix"></i>Bolts, screws and anchors</span>
@@ -4940,7 +4947,7 @@ function defaults() {
       { id: 'kegsFloor', kind: 'kegs4', show: false, on: 'floor', x: 1000, z: 880, along: 0, inset: 0, rot: 0 },
       { id: 'co2b', kind: 'co2', show: true, on: 'floor', x: 110, z: 800, along: 0, inset: 0, rot: 0 },
     ],
-    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false },
+    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false, focus: null },
   };
 }
 
@@ -5519,6 +5526,10 @@ function makeMaterials() {
   MAT.dumpHose = S({ color: 0xffffff, map: TEX.dump, roughness: 0.75, metalness: 0 });
   MAT.hlStruct = S({ color: 0xff6a13, emissive: 0xff6a13, emissiveIntensity: 0.3, roughness: 0.5, metalness: 0.15 });
   MAT.hlFix = S({ color: 0x00a8f0, emissive: 0x00a8f0, emissiveIntensity: 0.45, roughness: 0.4, metalness: 0.15 });
+  MAT.ghostWhite = S({ color: 0xc9c5b8, roughness: 0.5, metalness: 0, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide });
+  MAT.ghostBlack = S({ color: 0x3a3c3e, roughness: 0.5, metalness: 0, transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide });
+  MAT.flowLine = new THREE.LineBasicMaterial({ color: 0xff6a13, depthTest: false, transparent: true });
+  MAT.flowRing = new THREE.LineBasicMaterial({ color: 0x00a8f0, depthTest: false, transparent: true, opacity: 0.9 });
   MAT.hlShutter = S({ color: 0x8a96a3, roughness: 0.6, metalness: 0, transparent: true, opacity: 0.22, depthWrite: false });
   MAT.hlJoist = S({ color: 0xc8a06a, roughness: 0.8, metalness: 0, transparent: true, opacity: 0.5, depthWrite: false });
   MAT.screenBlue = new THREE.MeshBasicMaterial({ map: TEX.ftss });
@@ -5608,13 +5619,22 @@ function roleOf(o) {
 }
 // Mounting mode: brackets, posts and lugs in orange; bolts, screws and anchors in blue; the shutter ghosted; the rest faded
 function applyHighlight() {
-  const on = !!cfg.view.mountMode;
+  const focus = cfg.view.focus && exhaustOn() ? cfg.view.focus : null;
+  const on = !!cfg.view.mountMode || !!focus;
   for (const g of Object.values(G)) g.traverse((o) => {
     if (o.isCSS2DObject && g === G.dims) { o.visible = !on; return; }
     if (!o.isMesh) return;
     if (!('origMat' in o.userData)) { o.userData.origMat = o.material; o.userData.origCast = o.castShadow; }
     if (!on) { o.material = o.userData.origMat; o.castShadow = o.userData.origCast; return; }
     const r = roleOf(o);
+    if (focus) {
+      const mine = (focus === 'white' && r === 'printW') || (focus === 'black' && r === 'printB');
+      if (mine) { o.material = focus === 'white' ? MAT.ghostWhite : MAT.ghostBlack; o.castShadow = false; }
+      else if (r === 'outlineW') o.material = dimmed(o.userData.origMat);
+      else if (r === 'printW' || r === 'printB' || r === 'pipe') { o.material = MAT.hlShutter; o.castShadow = false; }
+      else { o.material = dimmed(o.userData.origMat); o.castShadow = false; }
+      return;
+    }
     if (r === 'struct') { o.material = MAT.hlStruct; o.castShadow = true; }
     else if (r === 'fix') { o.material = MAT.hlFix; o.castShadow = true; }
     else if (r === 'shutter') { o.material = MAT.hlShutter; o.castShadow = false; }
@@ -5622,9 +5642,21 @@ function applyHighlight() {
     else { o.material = dimmed(o.userData.origMat); o.castShadow = false; }
   });
   G.dims.visible = !on;
+  G.exhaust.traverse((o) => { if (o.userData.flowOf) o.visible = o.userData.flowOf === focus; });
   const lg = document.getElementById('mountLegend');
-  if (lg) lg.hidden = !on;
-  document.querySelectorAll('[data-mountmode]').forEach((b) => { if (b.type === 'checkbox') b.checked = on; else b.setAttribute('aria-pressed', String(on)); });
+  if (lg) lg.hidden = !cfg.view.mountMode || !!focus;
+  const fl = document.getElementById('flowLegend');
+  if (fl) {
+    fl.hidden = !focus;
+    const P = exhaustPrints, B = focus === 'white' ? P?.shoe : P?.transition;
+    if (focus && B) {
+      const f = B.flow.summary, n0 = (v) => Math.round(v).toLocaleString('en-AU');
+      fl.querySelector('[data-k=name]').textContent = focus === 'white' ? 'White piece: ceiling shoe' : 'Black piece: slot transition';
+      fl.querySelector('[data-k=stats]').textContent = `Flow path ${n0(f.length)} mm · section area ${n0(f.areaIn)} → ${n0(f.areaOut)} mm², never outside that range, at most ${(f.maxStep * 100).toFixed(1)} % change per ${Math.round(f.length / 72)} mm · bends no tighter than ${f.minRoverD.toFixed(2)} × the section's depth · ${f.floorFalls ? 'floor falls all the way' : 'check the floor'}`;
+    }
+  }
+  document.querySelectorAll('[data-focus]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.focus === focus)));
+  document.querySelectorAll('[data-mountmode]').forEach((b) => { const m = !!cfg.view.mountMode && !focus; if (b.type === 'checkbox') b.checked = m; else b.setAttribute('aria-pressed', String(m)); });
   requestRender();
 }
 function clearGroup(g) {
@@ -7206,7 +7238,7 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 × 240 slot
 // (12 000 mm², about 68 % of Ø150) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-const EXH = { slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, fall: Math.tan(PI / 180) };
+const EXH = { shoeLen: 0.20, minDrop: 0.078, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -7564,90 +7596,241 @@ function lerpOffs(A, B, a) { return A.map((p, i) => [p[0] + (B[i][0] - p[0]) * a
 function hCircle(cx, y, cz, r, n) { return Array.from({ length: n }, (_, i) => { const a = (i / n) * 2 * Math.PI; return [cx + r * Math.cos(a), y, cz + r * Math.sin(a)]; }); }
 const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
-/* PRINT 1: the ceiling shoe (white).
-   A flat-topped plenum under the old grille, with a Ø149 spigot up into the bathroom duct, sweeping smoothly
-   forward and across into a round socket (PVC) or spigot (flex) on the axis of the run. */
-function shoeSolid(p) {
-  const { H, xv, zv, xe, ye, zE, rOut, rIn, t, W0 } = p;
-  const D0 = p.D0 ?? Math.max(2 * rOut, 0.11);
-  const zBack = zv - (p.back ?? 0.095), zTurn = zv + (p.turn ?? 0.095), zSock = zE - (p.sock ?? 0.05);
-  const rT = p.rT ?? 0.02, rB = Math.min(D0 / 2 - 0.002, 0.075);
-  const cyA = H - D0 / 2;
-  const oA = rrOffsets(W0, D0, rT, rB), iA = rrOffsets(W0 - 2 * t, D0 - 2 * t, rT - t, rB - t);
-  const oC = circleLike(oA, rOut), iC = circleLike(iA, rIn);
-  const B = new SolidBuilder();
-  const M = 28;
-  const ringsO = [], ringsI = [];
-  for (let j = 0; j <= M; j++) {
-    const z = zTurn + ((zSock - zTurn) * j) / M, a = smooth01(j / M);
-    const cx = xv + (xe - xv) * a, cy = cyA + (ye - cyA) * a;
-    ringsO.push(placeRing(lerpOffs(oA, oC, a), cx, cy, z));
-    ringsI.push(placeRing(lerpOffs(iA, iC, a), cx, cy, z));
+/* ---- ducts designed along a flow path ----
+   The air follows a centreline. Sections are taken NORMAL to it (not in z planes), each a superellipse
+   |x/w|^n + |y/h|^n = 1 (n = 2 an ellipse, n ≈ 10 a rounded rectangle). The inside area of every section is
+   set by an area schedule that runs smoothly from the inlet area to the outlet area (no sudden expansions,
+   no pinch points). The height h is then held below three limits: the ceiling, the local bend radius (so the
+   inside of a bend never folds: inside radius ≥ 0.85 × centreline radius rule), and a maximum flattening;
+   the width w follows from the area. Limits are applied as an eroded-and-blurred envelope, so walls stay fair. */
+function gammaFn(z) {
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  if (z < 0.5) return Math.PI / (Math.sin(Math.PI * z) * gammaFn(1 - z));
+  z -= 1; let x = c[0]; for (let i = 1; i < 9; i++) x += c[i] / (z + i);
+  const t = z + 7.5; return Math.sqrt(2 * Math.PI) * t ** (z + 0.5) * Math.exp(-t) * x;
+}
+const seK = (n) => (4 * gammaFn(1 + 1 / n) ** 2) / gammaFn(1 + 2 / n); // area = seK(n)·w·h
+const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vmul = (a, k) => [a[0] * k, a[1] * k, a[2] * k], vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function bez3(P0, P1, P2, P3, u) { const v = 1 - u; return [0, 1, 2].map((k) => v * v * v * P0[k] + 3 * v * v * u * P1[k] + 3 * v * u * u * P2[k] + u * u * u * P3[k]); }
+// a dense polyline for the centreline: a straight lead-in along T0, then cubic segments [P0, P1, P2, P3] joined smoothly
+function flowPath(P, T0, lead, segs) {
+  const pts = [];
+  if (lead > 0) for (let i = 0; i < 30; i++) pts.push(vadd(P, vmul(T0, (lead * i) / 30)));
+  segs.forEach((g, si) => { for (let i = si ? 1 : 0; i <= 1200; i++) pts.push(bez3(g[0], g[1], g[2], g[3], i / 1200)); });
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i], pts[i - 1]));
+  const L = cum[cum.length - 1];
+  const at = (s) => { // point, unit tangent and curvature vector at arc-length fraction s
+    const d = s * L; let j = 1; while (j < cum.length - 1 && cum[j] < d) j++;
+    const f = (d - cum[j - 1]) / (cum[j] - cum[j - 1] || 1), C = vadd(pts[j - 1], vmul(vsub(pts[j], pts[j - 1]), f));
+    const k = (o) => pts[Math.min(pts.length - 1, Math.max(0, j + o))];
+    const lo = Math.max(0, j - 8), hi = Math.min(pts.length - 1, j + 8);
+    const T = norm(vsub(pts[hi], pts[lo]));
+    const Ta = norm(vsub(k(0), k(-16))), Tb = norm(vsub(k(16), k(0))), ds = (dist(k(16), k(-16)) / 2) || 1e-9;
+    const K = vmul(vsub(Tb, Ta), 1 / ds);
+    return { C, T, K: K.every(Number.isFinite) ? K : [0, 0, 0] };
+  };
+  return { at, L };
+}
+// section frame: W across (as near to +x as the flow allows), H = T × W ("height", +z at a downward start, +y when flowing along +z)
+function frameAt(T) { const X = [1, 0, 0]; const Wd = norm(vsub(X, vmul(T, vdot(X, T)))); return { Wd, Hd: cross(T, Wd) }; }
+function seRing(C, Wd, Hd, w, h, n, N, phase) {
+  const out = [];
+  for (let k = 0; k < N; k++) {
+    const f = phase + (2 * Math.PI * k) / N, c = Math.cos(f), s = Math.sin(f);
+    const x = Math.sign(c) * Math.abs(c) ** (2 / n) * w, y = Math.sign(s) * Math.abs(s) ** (2 / n) * h;
+    out.push(vadd(C, vadd(vmul(Wd, x), vmul(Hd, y))));
   }
-  ringsO.push(placeRing(oC, xe, ye, zE)); ringsI.push(placeRing(iC, xe, ye, zE));
-  const R0 = placeRing(oA, xv, cyA, zBack), R0i = placeRing(iA, xv, cyA, zBack + t);
-  const TOP = topRun(oA), TOPi = topRun(iA);
-  const top = new Set(TOP.slice(0, -1)), topI = new Set(TOPi.slice(0, -1)); // quads along the flat top are replaced by the lid
-  // outer: back cap, hull under the lid, lid with the spigot hole, loft, socket
-  B.face(R0, [], [0, 0, -1]);
-  B.strip(R0, ringsO[0], 1, (i) => top.has(i));
-  const hs = p.hs ?? 0.04, nH = 64, rSo = p.spOut, rSi = p.spIn;
-  const lidO = [...TOP.map((i) => R0[i]), ...TOP.slice().reverse().map((i) => ringsO[0][i])];
-  const holeO = hCircle(xv, H, zv, rSo, nH);
-  B.face(lidO, [holeO], [0, 1, 0]);
-  for (let j = 0; j < ringsO.length - 1; j++) B.strip(ringsO[j], ringsO[j + 1], 1);
-  // inner (the air side), wound the other way
-  B.face(R0i, [], [0, 0, 1]);
-  B.strip(R0i, ringsI[0], -1, (i) => topI.has(i));
-  const lidI = [...TOPi.map((i) => R0i[i]), ...TOPi.slice().reverse().map((i) => ringsI[0][i])];
-  const holeI = hCircle(xv, H - t, zv, rSi, nH);
-  B.face(lidI, [holeI], [0, -1, 0]);
-  for (let j = 0; j < ringsI.length - 1; j++) B.strip(ringsI[j], ringsI[j + 1], -1);
-  // socket mouth
-  B.annulus(ringsO[ringsO.length - 1], ringsI[ringsI.length - 1], [0, 0, 1]);
-  // spigot up into the bathroom duct
-  const spO1 = hCircle(xv, H + hs, zv, rSo, nH), spI1 = hCircle(xv, H + hs, zv, rSi, nH);
-  B.strip(holeO, spO1, 1);
-  B.strip(holeI, spI1, -1);
-  B.annulus(spO1, spI1, [0, 1, 0]);
+  return out;
+}
+const smoothEnv = (arr, r) => { // erode (running min) then blur: stays at or under every limit, fair curve
+  const n = arr.length, er = arr.map((_, i) => Math.min(...arr.slice(Math.max(0, i - r), i + r + 1)));
+  return er.map((_, i) => { const sl = er.slice(Math.max(0, i - r), i + r + 1); return sl.reduce((a, b) => a + b, 0) / sl.length; });
+};
+/* lay out the rings of a duct body. spec: path, M rings, N points, A(s) area, n(s) exponent, h0(s) wished
+   height, wall t(s), yMax (outer surface must stay under it from ring `ceilFrom`), aspect max. Returns rings + a report */
+function ductRings(spec) {
+  const { path, M, N, phase = 0 } = spec;
+  const S = Array.from({ length: M + 1 }, (_, i) => i / M);
+  const F = [];
+  S.forEach((s, i) => {
+    const q = path.at(s);
+    let Wd;
+    if (spec.transport && i) { const pw = F[i - 1].Wd; Wd = norm(vsub(pw, vmul(q.T, vdot(pw, q.T)))); }
+    else if (spec.transport) Wd = norm(vsub(spec.W0, vmul(q.T, vdot(spec.W0, q.T))));
+    else Wd = frameAt(q.T).Wd;
+    F.push({ ...q, Wd, Hd: cross(q.T, Wd) });
+  });
+  const A = S.map(spec.A), nE = S.map(spec.n);
+  const fixed = S.map((s) => !!(spec.fixed && spec.fixed(s)));
+  const RD = spec.RD ?? 0.8, k = spec.taper ?? 0.9, inR = 0.004;
+  const ds = path.L / M;
+  // per ring: a hard cap (inside of any bend keeps a 4 mm radius; outer wall under the ceiling) and a soft target
+  // (bend radius / section depth in the plane of the bend ≥ RD), on h; plan bends give a floor on h (keeps w down)
+  const hard = [], soft = [], low = [];
+  for (let i = 0; i <= M; i++) {
+    const q = F[i], t = spec.t(S[i]), ka = Math.hypot(...q.K);
+    let hc = Infinity, sc = spec.h0(S[i]), lo = 0;
+    if (ka > 1e-6) {
+      const R = 1 / ka, Nk = vmul(q.K, ka ? 1 / ka : 0), cH = Math.abs(vdot(Nk, q.Hd)), cW = Math.abs(vdot(Nk, q.Wd));
+      if (cH > 0.25) { hc = Math.min(hc, (R - t - inR) / cH); sc = Math.min(sc, R / (2 * RD * cH)); }
+      if (cW > 0.7) lo = A[i] / (seK(nE[i]) * (R / (2 * RD * cW)));
+    }
+    if (spec.yMax !== undefined && i >= (spec.ceilFrom || 0) && Math.abs(q.Hd[1]) > 1e-3) {
+      const wGuess = A[i] / (seK(nE[i]) * Math.min(sc, hc));
+      hc = Math.min(hc, (spec.yMax - q.C[1] - Math.abs(q.Wd[1]) * (wGuess + t)) / Math.abs(q.Hd[1]) - t);
+    }
+    sc = Math.max(sc, Math.sqrt(A[i] / (seK(nE[i]) * spec.aspect)));   // never flatter than the aspect limit
+    hard.push(hc); soft.push(fixed[i] ? spec.h0(S[i]) : Math.min(Math.max(sc, Math.min(lo, hc)), hc)); low.push(lo);
+  }
+  // fair it: the largest curve under every target whose slope is at most k (Lipschitz envelope), but no lower than
+  // the fixed ends can reach at that slope; then a light blur
+  let h = soft.map((_, i) => Math.min(...soft.map((v, j) => v + k * Math.abs(i - j) * ds)));
+  const fixIdx = fixed.map((f, i) => (f ? i : -1)).filter((i) => i >= 0);
+  h = h.map((v, i) => (fixed[i] ? soft[i] : Math.max(v, ...fixIdx.map((j) => soft[j] - k * Math.abs(i - j) * ds))));
+  for (let pass = 0; pass < 2; pass++) h = h.map((v, i) => (fixed[i] ? v : (h[Math.max(0, i - 1)] + 2 * v + h[Math.min(M, i + 1)]) / 4));
+  // no low spot: once the flow is near level, the floor of each section may only fall downstream (condensate runs on out)
+  for (let i = M - 1; i >= 0; i--) {
+    const q = F[i], qn = F[i + 1];
+    if (fixed[i] || q.Hd[1] < 0.7) continue;
+    const floorNext = qn.C[1] - h[i + 1] * qn.Hd[1];
+    if (q.C[1] - h[i] * q.Hd[1] < floorNext) h[i] = (q.C[1] - floorNext) / q.Hd[1];
+  }
+  const hardMiss = Math.max(0, ...h.map((v, i) => v - hard[i]));
+  const w = h.map((hh, i) => A[i] / (seK(nE[i]) * hh));
+  const inner = [], outer = [], report = [];
+  for (let i = 0; i <= M; i++) {
+    const q = F[i], t = spec.t(S[i]);
+    inner.push(seRing(q.C, q.Wd, q.Hd, w[i], h[i], nE[i], N, phase));
+    outer.push(seRing(q.C, q.Wd, q.Hd, w[i] + t, h[i] + t, nE[i], N, phase));
+    const ka = Math.hypot(...q.K);
+    const Nk = ka > 1e-6 ? vmul(q.K, 1 / ka) : [0, 0, 0], dep = 2 * Math.hypot(w[i] * vdot(Nk, q.Wd), h[i] * vdot(Nk, q.Hd));
+    report.push({ s: S[i] * path.L, area: A[i], w: 2 * w[i], h: 2 * h[i], R: ka > 1e-6 ? 1 / ka : Infinity, dep, floor: Math.min(...inner[i].map((p) => p[1])), top: Math.max(...outer[i].map((p) => p[1])), Hy: q.Hd[1] });
+  }
+  return { inner, outer, F, report, w, h, hardMiss };
+}
+function ductSummary(rep, Hfloor = 0.7) {
+  const a = rep.map((r) => r.area * 1e6);
+  // turning tightness: centreline radius over the section depth in the plane of the bend (≥ 1 is a gentle bend)
+  const rd = rep.filter((r) => isFinite(r.R) && r.dep > 1e-4).map((r) => r.R / r.dep);
+  let fallOK = true;
+  for (let i = 1; i < rep.length; i++) if (rep[i].Hy > Hfloor && rep[i - 1].Hy > Hfloor && rep[i].floor > rep[i - 1].floor + 2e-4) fallOK = false;
+  return { length: rep[rep.length - 1].s * 1000, areaIn: a[0], areaOut: a[a.length - 1], areaMin: Math.min(...a), areaMax: Math.max(...a), maxStep: Math.max(...a.slice(1).map((v, i) => Math.abs(v - a[i]) / a[i])), minRoverD: rd.length ? Math.min(...rd) : Infinity, maxAspect: Math.max(...rep.map((r) => Math.max(r.w / r.h, r.h / r.w))), floorFalls: fallOK };
+}
+
+/* PRINT 1: the ceiling shoe (white). A 3 mm flange on the ceiling over the old grille, a spigot up into the
+   bathroom duct, and a duct that turns the air from straight down to forward while it moves across to the brick,
+   ending in a socket for the pipe (with a stop that the pipe end butts against, so the bore stays flush). */
+function shoeSolid(p) {
+  const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
+  const N = 96, M = 72;
+  const T0 = [0, -1, 0], T1 = norm([0, -fall, 1]);
+  const P = [xv, H - tf, zv], Q = [xe, ye, zE];
+  // the path: a short straight drop, a quarter turn from down to forward-and-towards-the-brick (beta), then one
+  // gentle bend in plan that straightens it onto the pipe axis
+  const lead = p.lead ?? 0.006, beta = p.beta ?? Math.PI / 4;
+  const Tm = norm([Math.sign(xe - xv) * Math.sin(beta), 0, Math.cos(beta)]);
+  const Pv = [xv, P[1] - lead, zv];
+  const R0 = Pv[1] - ye, kc = 0.5523;
+  let Mp = vadd(vadd(Pv, [0, -R0, 0]), vmul(Tm, R0));
+  Mp[1] = ye + Math.max(0, zE - Mp[2]) * Math.tan(Math.asin(T1[1] < 0 ? -T1[1] : 0));
+  const R = Pv[1] - Mp[1];
+  Mp = vadd(vadd(Pv, [0, -R, 0]), vmul(Tm, R));
+  const segs = [[Pv, vadd(Pv, [0, -kc * R, 0]), vsub(Mp, vmul(Tm, kc * R)), Mp]];
+  const g = dist(Mp, Q) * 0.42;
+  segs.push([Mp, vadd(Mp, vmul(Tm, g)), vsub(Q, vmul(T1, g)), Q]);
+  const path = flowPath(P, T0, lead, segs);
+  const Wd0 = norm(cross(Tm, T0)); // across the turn
+  const A0 = Math.PI * spIn * spIn, A1 = Math.PI * riEnd * riEnd;
+  const tEnd = mode === 'socket' ? rSock + t - riEnd : t;
+  const sched = (s) => (A1 < A0 ? smooth01(s / 0.6) : smooth01(s)); // contract early (it eases the bend), expand late
+  const D = ductRings({
+    path, M, N, phase: 0, transport: true, W0: Wd0,
+    A: (s) => A0 + (A1 - A0) * sched(s), n: () => 2,
+    h0: (s) => { const r = Math.sqrt((A0 + (A1 - A0) * sched(s)) / Math.PI); return r; },
+    fixed: (s) => s === 0 || s === 1,
+    t: (s) => t + (tEnd - t) * smooth01((s - 0.8) / 0.2),
+    yMax: H - tf - 0.0008, ceilFrom: 1, aspect: p.aspect ?? 2.6, RD: 0.8,
+  });
+  const B = new SolidBuilder();
+  // flange, top face (with the spigot), its edge and its underside (with the body)
+  const FO = rrOffsets(flange, flange, 0.014, 0.014);
+  const fTop = FO.map(([x, y]) => [xv + x, H, zv - y]), fBot = FO.map(([x, y]) => [xv + x, H - tf, zv - y]);
+  const f0 = D.F[0], cAt = (y, r) => seRing([xv, y, zv], f0.Wd, f0.Hd, r, r, 2, N, 0);
+  const sO0 = cAt(H, spOut), sO1 = cAt(H + hs, spOut), sI1 = cAt(H + hs, spIn);
+  B.face(fTop, [sO0], [0, 1, 0]);
+  B.strip(fTop, fBot, 1);
+  B.face(fBot, [D.outer[0]], [0, -1, 0]);
+  B.strip(sO0, sO1, 1);
+  B.annulus(sO1, sI1, [0, 1, 0]);
+  B.strip(sI1, D.inner[0], -1);
+  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
+  // outlet: socket with a pipe stop, or a plain spigot for the flex
+  const qE = D.F[M], oE = D.outer[M], iE = D.inner[M];
+  const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(qE.T, d)));
+  if (mode === 'socket') {
+    const sk = seRing(qE.C, qE.Wd, qE.Hd, rSock, rSock, 2, N, 0);
+    B.annulus(iE, sk, qE.T);                        // the stop the pipe end butts against
+    const sk1 = mv(sk, sockLen), oE1 = mv(oE, sockLen);
+    B.strip(sk, sk1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, sk1, qE.T);
+  } else {
+    const iE1 = mv(iE, sockLen), oE1 = mv(oE, sockLen);
+    B.strip(iE, iE1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, iE1, qE.T);
+  }
+  B.flow = { centre: Array.from({ length: 61 }, (_, i) => path.at(i / 60).C), rings: D.inner.filter((_, i) => i % 6 === 0), report: D.report, summary: { ...ductSummary(D.report), hardMiss: D.hardMiss }, D };
   return B;
 }
 
-/* PRINT 2: the slot transition (black). Round socket (PVC) or spigot (flex) on the run's axis, sweeping into
-   the 50 × 240 slot, with a flange that stops on the end of the stainless sleeve and a spigot into it. */
+/* PRINT 2: the slot transition (black). From the pipe (a socket with a stop, or a spigot for the flex) along a
+   path into the 50 × 240 slot, area running smoothly from the pipe's to the slot's, then a flange that stops on the
+   sleeve end and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
-  const { xr, yT, zT, rOut, rIn, t, S, slotW, slotH, W } = p;
+  const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
+  const N = RR_N, M = 64;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
-  const spW = slotW - 0.001, spH = slotH - 0.001;                        // spigot outside: 1 mm clearance in the slot
-  const R3 = rrOffsets(spW - 2 * t, spH - 2 * t, 0.002, 0.002);         // air passage, constant through flange + spigot
-  const R2 = rrOffsets(spW, spH, 0.003, 0.003);
-  const R1 = rrOffsets(spW, spH, 0.004, 0.004);                         // body at the flange
-  const fx0 = S.x0 - 0.006, fx1 = Math.min(W - 0.004, S.x1 + 0.006);
-  const FO = rrOffsets(fx1 - fx0, (S.y1 - S.y0) + 0.016, 0.006, 0.006);
-  const fcx = (fx0 + fx1) / 2, cx = S.xc, cy = (S.y0 + S.y1) / 2;
-  const oC = circleLike(R1, rOut), iC = circleLike(R3, rIn);
+  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
+  const cx = S.xc, cy = (S.y0 + S.y1) / 2;
+  const T0 = norm([0, -fall, 1]), T1 = [0, 0, 1];
+  const P = [xr, yT, zT], Q = [cx, cy, zF0];
+  const path = flowPath(P, T0, 0, [[P, vadd(P, vmul(T0, 0.42 * (zF0 - zT))), vsub(Q, vmul(T1, 0.42 * (zF0 - zT))), Q]]);
+  const r0 = mode === 'socket' ? riPipe : 0.0715;
+  const A0 = Math.PI * r0 * r0, A1 = seK(nS) * wI * hI;
+  const tStart = mode === 'socket' ? rSock + t - r0 : t;
+  const D = ductRings({
+    path, M, N, phase: Math.PI / 2,
+    A: (s) => A0 + (A1 - A0) * smooth01(s), n: (s) => 2 + (nS - 2) * smooth01((s - 0.1) / 0.85),
+    h0: (s) => r0 + (hI - r0) * smooth01(s), fixed: (s) => s === 0 || s === 1,
+    t: (s) => t + (tStart - t) * (1 - smooth01(s / 0.2)), aspect: 6, RD: 0.8,
+  });
   const B = new SolidBuilder();
-  const M = 32, ringsO = [placeRing(oC, xr, yT, zT - 0.05)], ringsI = [placeRing(iC, xr, yT, zT - 0.05)];
-  for (let j = 0; j <= M; j++) {
-    const z = zT + ((zF0 - zT) * j) / M, a = smooth01(j / M);
-    const x = xr + (cx - xr) * a, y = yT + (cy - yT) * a;
-    ringsO.push(placeRing(lerpOffs(oC, R1, a), x, y, z));
-    ringsI.push(placeRing(lerpOffs(iC, R3, a), x, y, z));
+  const q0 = D.F[0], i0 = D.inner[0], o0 = D.outer[0];
+  const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(q0.T, d)));
+  if (mode === 'socket') {
+    const sk = seRing(q0.C, q0.Wd, q0.Hd, rSock, rSock, 2, N, Math.PI / 2);
+    const sk1 = mv(sk, -sockLen), o1 = mv(o0, -sockLen);
+    B.annulus(sk, i0, vmul(q0.T, -1));             // the stop
+    B.strip(sk1, sk, -1); B.strip(o1, o0, 1); B.annulus(o1, sk1, vmul(q0.T, -1));
+  } else {
+    const i1 = mv(i0, -sockLen), o1 = mv(o0, -sockLen);
+    B.strip(i1, i0, -1); B.strip(o1, o0, 1); B.annulus(o1, i1, vmul(q0.T, -1));
   }
-  for (let j = 0; j < ringsO.length - 1; j++) B.strip(ringsO[j], ringsO[j + 1], 1);
-  for (let j = 0; j < ringsI.length - 1; j++) B.strip(ringsI[j], ringsI[j + 1], -1);
-  B.annulus(ringsO[0], ringsI[0], [0, 0, -1]);                         // round mouth
-  // flange: back face, edge, front face
+  for (let j = 0; j < M; j++) { B.strip(D.outer[j], D.outer[j + 1], 1); B.strip(D.inner[j], D.inner[j + 1], -1); }
+  // flange and spigot
+  const fx0 = S.x0 - 0.006, fx1 = Math.min(W - 0.004, S.x1 + 0.006);
+  const FO = rrOffsets(fx1 - fx0, (S.y1 - S.y0) + 0.016, 0.006, 0.006), fcx = (fx0 + fx1) / 2;
   const F0 = placeRing(FO, fcx, cy, zF0), F1 = placeRing(FO, fcx, cy, zF1);
-  const lastO = ringsO[ringsO.length - 1];
+  const lastO = D.outer[M], lastI = D.inner[M];
   B.annulus(lastO, F0, [0, 0, -1]);
   B.strip(F0, F1, 1);
-  const S0 = placeRing(R2, cx, cy, zF1), S1 = placeRing(R2, cx, cy, zS);
+  const Z = (z) => [cx, cy, z];
+  const S0 = seRing(Z(zF1), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2), S1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2);
+  const I1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], wI, hI, nS, N, Math.PI / 2);
   B.annulus(F1, S0, [0, 0, 1]);
   B.strip(S0, S1, 1);
-  const I1 = placeRing(R3, cx, cy, zS);
   B.annulus(S1, I1, [0, 0, 1]);
-  B.strip(ringsI[ringsI.length - 1], I1, -1);
+  B.strip(lastI, I1, -1);
+  B.flow = { centre: Array.from({ length: 61 }, (_, i) => path.at(i / 60).C), rings: D.inner.filter((_, i) => i % 6 === 0), report: D.report, summary: ductSummary(D.report) };
   return B;
 }
 
@@ -7807,44 +7990,48 @@ function buildExhaust() {
   const grp = new THREE.Group();
   const xv = W - EXH.ventX, zv = EXH.ventZ;
   const xr = W - r - 0.013;                 // run centreline, 13 mm off the brick
-  const yA = H - 0.008 - r - 0.004;         // pipe top 12 mm under the ceiling
+  const yA = Math.min(H - 0.008 - r - 0.004, H - 0.003 - EXH.minDrop); // pipe top 12 mm under the ceiling, or lower if the shoe needs the drop to turn the air
   const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const zE = zv + 0.31;
-  const rIn = pvc ? r + 0.0003 : 0.0715, rEnd = pvc ? rIn + 0.003 : 0.0745; // socket round the PVC, or a spigot inside the flex
-  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.18, D0: 0.095, rT: 0.008, back: 0.09, turn: 0.08, sock: 0.04, hs: 0.03, spOut: 0.0745, spIn: 0.0715 });
+  const zE = zv + EXH.shoeLen;
+  const rIn = pvc ? r + 0.0003 : 0.0715;     // socket bore round the PVC, or the spigot bore for the flex
+  const riPipe = pvc ? r - 0.0032 : 0.0715;  // DWV PVC bore (3.2 mm wall assumed)
+  const pmode = pvc ? 'socket' : 'spigot';
+  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05 });
   const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
+    shoe.userData.role = 'printW';
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Over the vent it is only 95 deep, and its 180 wide flat top just covers the old ~170 mm grille opening, with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    const fs = shoeB.flow.summary;
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step, flattened to at most ${fs.maxAspect.toFixed(1)}:1 through the bend. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
     const ol = new THREE.Mesh(og, new THREE.MeshBasicMaterial({ color: 0x8d8b84, side: THREE.BackSide }));
-    ol.raycast = () => {};
+    ol.raycast = () => {}; ol.userData.role = 'outlineW';
     grp.add(ol);
   }
   const runLen = zT - zE;
   let path = [];
-  for (let i = 0; i <= 20; i++) { const a = i / 20, z = zv + (zE - zv) * a, e = a * a * (3 - 2 * a); path.push(V(xv + (xr - xv) * e, (H - 0.06) + (yAt(zE) - (H - 0.06)) * e, z)); }
+  for (const c of shoeB.flow.centre) path.push(V(...c));
   if (pvc) {
-    const seg = cylBetween(r, V(xr, yAt(zE - 0.05), zE - 0.05), V(xr, yAt(zT), zT), MAT.pvc, 48);
+    const seg = cylBetween(r, V(xr, yAt(zE), zE), V(xr, yAt(zT), zT), MAT.pvc, 48);
     tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick and falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
     grp.add(seg);
     path.push(V(xr, yAt(zE), zE), V(xr, yAt(zT), zT));
     for (let z = zE; z < zT; z += 0.05) path.push(V(xr, yAt(z), z));
   } else {
-    const pts = [V(xr, yAt(zE), zE - 0.045)];
+    const pts = [V(xr, yAt(zE), zE)];
     let prev = zE;
     for (let z = zE + 0.45; z < zT - 0.25; z += 0.9) { const mz = (prev + z) / 2; pts.push(V(xr, yAt(mz) - 0.015, mz), V(xr, yAt(z), z)); prev = z; }
     pts.push(V(xr, yAt((prev + zT) / 2) - 0.01, (prev + zT) / 2), V(xr, yAt(zT), zT));
     const duct = tube(pts, r, MAT.foil, 200, 28);
     tip(duct, 'Insulated flexible duct', `Ø150 insulated flex (about 200 over the lagging, which keeps the bathroom air from condensing in the nook), ${runLen.toFixed(2)} m between the two printed parts, pulled taut between the corner clamps and falling about 1° towards the leg. Band-clamped and taped onto the printed spigots at each end`);
     grp.add(duct);
-    for (const z of [zE - 0.025, zT - 0.025]) grp.add(tip(cylBetween(r + 0.003, V(xr, yAt(z), z - 0.008), V(xr, yAt(z), z + 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end'));
+    for (const z of [zE + 0.025, zT - 0.025]) grp.add(tip(cylBetween(r + 0.003, V(xr, yAt(z), z - 0.008), V(xr, yAt(z), z + 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end'));
     path.push(...new THREE.CatmullRomCurve3(pts).getSpacedPoints(80));
   }
   exhaustPath = { pts: path, r };
@@ -7857,16 +8044,19 @@ function buildExhaust() {
     grp.add(ring);
   }
   // PRINT 2 (black): round to the 50 × 240 slot, a flange that stops on the sleeve end, a spigot into the sleeve
-  const trB = transitionSolid({ xr, yT: yAt(zT), zT, rOut: rEnd, rIn, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W });
+  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05 });
   {
     const m = printMesh(trB, MAT.asa);
-    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC` : 'a Ø149 spigot inside the flex'}, sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    m.userData.role = 'printB';
+    const ft = trB.flow.summary;
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(m);
   }
   // PRINT 3 (black): the outlet cowl outside, slid over the sleeve, turning the air down; stainless insect mesh across the bottom
   const cwB = cowlSolid({ S, zLeg: L.dumpJamb.z1, t: 0.0025 });
   {
     const m = printMesh(cwB, MAT.asa);
+    m.userData.role = 'printB';
     tip(m, 'Outlet cowl (print 3, black)', `Small print in black ASA (UV-stable), ${Math.round((S.x1 - S.x0 + 0.007) * 1000)} wide so it sits in the 70 mm strip between the brick and the side frame. Slides 8 mm over the sleeve on silicone and turns the air straight down; glue stainless insect mesh across the open bottom`);
     grp.add(m);
     const t = 0.0025, x0 = S.x0 - 0.001, x1 = S.x1 + 0.001, zb = S.z1 - 0.008, zf = L.dumpJamb.z1 + 0.075 - t, yb = S.y0 - 0.07;
@@ -7875,6 +8065,19 @@ function buildExhaust() {
     tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
   }
   exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD };
+  // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
+  for (const [B, key] of [[shoeB, 'white'], [trB, 'black']]) {
+    const fg = new THREE.Group();
+    fg.userData.flowOf = key; fg.visible = false;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(B.flow.centre.map((c) => V(...c))), MAT.flowLine);
+    line.renderOrder = 10; fg.add(line);
+    for (const ring of B.flow.rings) {
+      const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring.map((c) => V(...c))), MAT.flowRing);
+      l.renderOrder = 10; fg.add(l);
+    }
+    grp.add(fg);
+  }
+  if (grp.children.find((c) => c.userData.tip?.title === 'PVC exhaust pipe')) grp.children.find((c) => c.userData.tip?.title === 'PVC exhaust pipe').userData.role = 'pipe';
   G.exhaust.add(grp);
 }
 function buildDumpJamb(L, grp) {
@@ -8278,7 +8481,7 @@ function flush() {
   if (heavy || d.has('dump')) buildDump();
   if (heavy || d.has('exhaust')) buildExhaust();
   if (heavy || d.has('dims')) { buildDims(); runChecks(); updateChips(); updateShutterReadout(); }
-  if (heavy || d.has('dims') || d.has('dump') || d.has('mode')) applyHighlight();
+  if (heavy || d.has('dims') || d.has('dump') || d.has('exhaust') || d.has('mode')) applyHighlight();
   save();
   requestRender();
 }
@@ -9518,10 +9721,12 @@ async function exportPrints(btn) {
       'Each part comes as STEP (a faceted solid for CAD: Fusion, FreeCAD, Onshape, SolidWorks) and STL (for the slicer). Millimetres, as installed.',
       '', ...sizes, '',
       'All walls are 3 mm: set enough perimeters to print them solid (about 7 at 0.45 mm line width).',
-      'Print 1, ceiling shoe: white PETG or ASA. It is long: print it standing on its round end',
-      '  with tree supports under the flat top, or cut it in two in CAD across the middle and glue with a sleeve. Push the Ø149 spigot up into the',
-      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 40 mm into its socket on silicone.',
-      'Print 2, slot transition: black ASA (sun and heat), 3 mm walls. Print it standing on the flange. EPDM foam tape on the flange face,',
+      'Print 1, ceiling shoe: white PETG or ASA. Print it upside down, standing on the end of its Ø149 spigot, with tree supports',
+      '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
+      '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
+      'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
+      '  inlet to outlet, bends stay at least about 0.65 x the section depth in radius, and the floor falls all the way to the outlet.',
+      'Print 2, slot transition: black ASA (sun and heat). Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
       'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',
       '  then glue stainless insect mesh across the open bottom.',
@@ -9875,7 +10080,7 @@ const VIEWS = {
     ? { pos: [W * 0.75, H - 0.55, D + 1.6], tgt: [W * 0.25, H + 0.1, D + 0.05], cut: { hideLeft: false, hideCeiling: false } }
     : { pos: [W * 0.55, H - 1.2, D - 2.0], tgt: [W * 0.2, H - 0.3, D - 0.1], cut: { hideLeft: false, hideCeiling: false } }) },
   slot: { label: 'Black piece', hidden: true, get: ({ W, H, D }) => ({ pos: [W - 0.75, H - 0.72, D - 0.62], tgt: [W - 0.07, H - 0.2, D - 0.12], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
-  exhaust: { label: 'White piece', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.45, H - 0.915, 1.05], tgt: [W - 0.21, H - 0.065, 0.42], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
+  exhaust: { label: 'White piece', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.5, H - 0.6, 0.98], tgt: [W - 0.18, H - 0.08, 0.5], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
   base: { label: 'Base', hidden: true, get: ({ W, D }) => ({ pos: [W * 0.45, 0.55, D - 0.85], tgt: [0.05, 0.06, layout ? layout.zs : D], cut: { hideLeft: false } }) },
 };
 let tween = null;
@@ -9911,11 +10116,13 @@ function stepTween(now) {
 function buildModeButtons() {
   const bar = document.getElementById('modes');
   bar.replaceChildren(h('button', { type: 'button', 'data-mountmode': '', 'aria-pressed': String(!!cfg.view.mountMode), title: 'Fade everything except brackets, posts and fixings',
-    onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; schedule('mode'); } }, 'Mounting'),
-    ...(exhaustOn() ? [
-      h('button', { type: 'button', 'data-v': 'exhaust', title: 'Fly to the white printed shoe at the ceiling vent', onclick: () => goView('exhaust') }, 'White piece'),
-      h('button', { type: 'button', 'data-v': 'slot', title: 'Fly to the black printed transition at the leg', onclick: () => goView('slot') }, 'Black piece'),
-    ] : []));
+    onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; cfg.view.focus = null; schedule('mode'); } }, 'Mounting'),
+    ...(exhaustOn() ? [['white', 'White piece', 'exhaust', 'X-ray the white printed shoe at the ceiling vent, with its flow path and sections'], ['black', 'Black piece', 'slot', 'X-ray the black printed transition at the leg, with its flow path and sections']].map(([k, label, view, title]) =>
+      h('button', { type: 'button', 'data-focus': k, 'aria-pressed': String(cfg.view.focus === k), title, onclick: () => {
+        const on = cfg.view.focus !== k;
+        cfg.view.focus = on ? k : null; if (on) { cfg.view.mountMode = false; goView(view); }
+        schedule('mode');
+      } }, label)) : []));
 }
 function buildViewButtons() {
   const nav = document.getElementById('views');
@@ -10092,6 +10299,7 @@ function loop(now) {
 function start(data) {
   const fromHot = data && data.cfg;
   cfg = migrate(fromHot || loadSaved() || defaults());
+  cfg.view.focus = null;
   makeTextures();
   makeMaterials();
   TC = createTriClamp(THREE, MAT);
@@ -10110,7 +10318,7 @@ function start(data) {
   resize();
   goView('overview', true);
   requestAnimationFrame(loop);
-  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), issues, goView, schedule, renderer, scene, camera, controls };
+  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), setShoeLen: (v) => { EXH.shoeLen = v; }, setDrop: (v) => { EXH.minDrop = v; }, issues, goView, schedule, renderer, scene, camera, controls };
 }
 
 window.claude?.hot?.snapshot?.(() => ({ cfg }));

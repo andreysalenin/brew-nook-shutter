@@ -449,7 +449,7 @@ function transitionSolid(p) {
 function assembleTransition(p, D, centreAt, extra) {
   const { t, S, slotW, slotH, W, mode, rSock, sockLen } = p;
   const N = D.inner[0].length, M = D.inner.length - 1;
-  const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
+  const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = p.zSpigotEnd ?? zF1 + 0.038; // the spigot can run right through the sleeve
   const tSp = p.tSp ?? t; // the spigot into the sleeve can be thinner than the duct
   const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - tSp, hI = spH - tSp, nS = 10;
   const cx = S.xc, cy = (S.y0 + S.y1) / 2;
@@ -484,30 +484,69 @@ function assembleTransition(p, D, centreAt, extra) {
   return B;
 }
 
-/* PRINT 3: the outlet cap (black). A rectangular frame: it slides 8 mm over the outside end of the sleeve, stops on
-   the sleeve's end so the 50 x 240 bore runs straight out flush, and carries the insect mesh in a 1 mm rebate on its
-   face. The air leaves straight out through the full bore. */
+/* a superellipse ring in the plane z = const, its N points evenly spaced by arc length, starting at the top and running
+   the same way as seRing; bump(x, y) pushes a point inwards (used for crush ribs) */
+function seRingArc(cx, cy, z, a, b, n, N, bump) {
+  const M = 8192, P = [], L = [0];
+  for (let i = 0; i <= M; i++) {
+    const f = Math.PI / 2 + (2 * Math.PI * i) / M, c = Math.cos(f), s = Math.sin(f);
+    P.push([Math.sign(c) * Math.abs(c) ** (2 / n) * a, Math.sign(s) * Math.abs(s) ** (2 / n) * b]);
+    if (i) L.push(L[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  }
+  const out = [];
+  for (let k = 0, i = 0; k < N; k++) {
+    const sk = (k / N) * L[M];
+    while (L[i + 1] < sk) i++;
+    const f = (sk - L[i]) / (L[i + 1] - L[i] || 1), x = P[i][0] + (P[i + 1][0] - P[i][0]) * f, y = P[i][1] + (P[i + 1][1] - P[i][1]) * f;
+    let h = 0, nx = 0, ny = 0;
+    if (bump) {
+      h = bump(x, y);
+      if (h) { const tx = P[i + 1][0] - P[i][0], ty = P[i + 1][1] - P[i][1], tl = Math.hypot(tx, ty) || 1; nx = -ty / tl; ny = tx / tl; } // inward (the ring runs anticlockwise)
+    }
+    out.push([cx + x + nx * h, cy + y + ny * h, z]);
+  }
+  return out;
+}
+
+/* PRINT 3: the outlet cap (black). The black transition's spigot runs right through the sleeve and stands proud of its
+   outside end; this cap presses onto that stub. Its socket has crush ribs (a light, even press fit on a printed part),
+   it stops on the end of the spigot so the bore runs straight out flush, and it carries the insect mesh in a 1 mm
+   rebate on its face. */
 function capSolid(p) {
-  const { S, t } = p, c = p.clear ?? 0.0005, wall = p.sleeveWall ?? 0.002, lap = p.lap ?? 0.008, front = p.front ?? 0.004, reb = p.rebate ?? 0.001;
-  const N = RR_N, cx = (S.x0 + S.x1) / 2, cy = (S.y0 + S.y1) / 2, sw = S.x1 - S.x0, sh = S.y1 - S.y0;
-  const zb = S.z1 - lap, zs = S.z1, zf = S.z1 + front, zr = zf - reb;
-  const ring = (w, h, r, z) => placeRing(rrOffsets(w, h, r, r), cx, cy, z);
-  const kw = sw + 2 * c, kh = sh + 2 * c;                 // socket over the sleeve
-  const bw = sw - 2 * wall, bh = sh - 2 * wall;           // the sleeve's bore, continued flush
-  const Ob = ring(kw + 2 * t, kh + 2 * t, 0.003, zb), Of = ring(kw + 2 * t, kh + 2 * t, 0.003, zf);
-  const Kb = ring(kw, kh, 0.001, zb), Ks = ring(kw, kh, 0.001, zs);
-  const Bs = ring(bw, bh, 0.001, zs), Br = ring(bw, bh, 0.001, zr);
-  const Rr = ring(kw, kh, 0.001, zr), Rf = ring(kw, kh, 0.001, zf);   // mesh rebate, as wide as the sleeve end
+  const { cx, cy, zEnd, sa, sb, ia, ib } = p, n = p.n ?? 10, t = p.t ?? 0.0025, N = p.N ?? 1152;
+  const clr = p.clear ?? 0.00015, ribH = p.ribH ?? 0.00035, ribW = p.ribW ?? 0.0015, depth = p.depth ?? 0.012, front = p.front ?? 0.003, reb = p.rebate ?? 0.001, rebW = p.rebateW ?? 0.0025;
+  const ka = sa + clr, kb = sb + clr;                       // socket round the spigot stub
+  const ribsY = p.ribsY ?? [-0.09, -0.03, 0.03, 0.09];       // ribs on the long sides, and one in the middle of each short side
+  const cos2 = (d) => (Math.abs(d) < ribW ? Math.cos((Math.PI / 2) * (d / ribW)) ** 2 : 0);
+  const ribs = (x, y) => {
+    let h = 0;
+    if (Math.abs(x) > ka * 0.6) for (const yr of ribsY) h = Math.max(h, cos2(y - yr));
+    if (Math.abs(y) > kb * 0.6) h = Math.max(h, cos2(x));
+    return h * ribH;
+  };
+  const ramp = (f) => (x, y) => ribs(x, y) * f;
+  const zs = zEnd, zb = zs - depth, zf = zs + front, zr = zf - reb;
+  const R = (z, a, b, bump) => seRingArc(cx, cy, z, a, b, n, N, bump);
+  const Ob = R(zb, ka + t, kb + t), Of = R(zf, ka + t, kb + t);
+  const Km = R(zb, ka + 0.0006, kb + 0.0006), K1 = R(zb + 0.0008, ka, kb), K2 = R(zb + 0.003, ka, kb, ramp(1)), Ks = R(zs, ka, kb, ramp(1));
+  const Bs = R(zs, ia, ib), Br = R(zr, ia, ib), Rr = R(zr, ia + rebW, ib + rebW), Rf = R(zf, ia + rebW, ib + rebW);
+  // every ring runs anticlockwise seen from +z, so the winding is fixed by construction (the generic strip/annulus pick
+  // it per triangle from the centroid, which is fragile on the rib flanks of a section this tall and thin)
   const B = new SolidBuilder();
-  B.strip(Ob, Of, 1);                      // outside
-  B.annulus(Ob, Kb, [0, 0, -1]);           // back rim (2 mm off the post)
-  B.strip(Kb, Ks, -1);                     // socket walls round the sleeve
-  B.annulus(Ks, Bs, [0, 0, -1]);           // stop face on the sleeve's end
-  B.strip(Bs, Br, -1);                     // bore
-  B.annulus(Rr, Br, [0, 0, 1]);            // rebate floor: the mesh sits here
-  B.strip(Rr, Rf, -1);                     // rebate edge
-  B.annulus(Of, Rf, [0, 0, 1]);            // front face
-  B.cap = { zb, zs, zf, zr, outer: [kw + 2 * t, kh + 2 * t], bore: [bw, bh], rebate: [kw, kh], cx, cy };
+  const ids = (r) => r.map((q) => B.vert(q));
+  const wall = (rA, rB, out) => { const a = ids(rA), b = ids(rB), n = a.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (out) B.t.push(a[i], a[j], b[j], a[i], b[j], b[i]); else B.t.push(a[i], b[j], a[j], a[i], b[i], b[j]); } };
+  const flat = (rO, rI, up) => { const o = ids(rO), q = ids(rI), n = o.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (up) B.t.push(o[i], o[j], q[j], o[i], q[j], q[i]); else B.t.push(o[i], q[j], o[j], o[i], q[i], q[j]); } };
+  wall(Ob, Of, true);                     // outside
+  flat(Ob, Km, false);                    // back face, 1 mm off the sleeve end (silicone bead between)
+  wall(Km, K1, false);                    // lead-in chamfer
+  wall(K1, K2, false);                    // crush ribs rise
+  wall(K2, Ks, false);                    // socket with crush ribs
+  flat(Ks, Bs, false);                    // stop face on the end of the spigot
+  wall(Bs, Br, false);                    // bore, flush with the spigot's
+  flat(Rr, Br, true);                     // rebate floor: the mesh sits here
+  wall(Rr, Rf, false);                    // rebate edge
+  flat(Of, Rf, true);                     // front face
+  B.cap = { zb, zs, zf, zr, outer: [2 * (ka + t), 2 * (kb + t)], bore: [2 * ia, 2 * ib], rebate: [2 * (ia + rebW), 2 * (ib + rebW)], cx, cy, area: seK(n) * ia * ib, ribs: 2 * ribsY.length + 2, interference: ribH - clr };
   return B;
 }
 

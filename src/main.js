@@ -2479,7 +2479,7 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 × 240 slot
 // (12 000 mm², about 68 % of Ø150) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, fall: Math.tan(PI / 180) };
+const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, stub: 0.013, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -2849,22 +2849,23 @@ function buildExhaust() {
       if (!trModel.ok) trModel = null;
     } catch (e) { console.warn('slot transition model failed', e); trModel = null; }
   }
-  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, tSp: EXH.spigotWall, model: trModel });
+  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, tSp: EXH.spigotWall, zSpigotEnd: S.z1 + EXH.stub, model: trModel });
   {
     const m = printMesh(trB, MAT.asa);
     m.userData.role = 'printB';
     const ft = trB.flow.summary;
-    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls (2 mm on the spigot into the sleeve, for more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls goes 38 mm into the sleeve. Download it as STEP or STL from Outputs`);
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls (2 mm on the spigot through the sleeve, for more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls runs right through the sleeve and stands ${Math.round(EXH.stub * 1000)} mm proud of its outside end, where the outlet cap presses on. Download it as STEP or STL from Outputs`);
     grp.add(m);
   }
-  // PRINT 3 (black): the outlet cap outside, slid over the sleeve end; the air leaves straight out through the full bore,
-  // with stainless insect mesh in a rebate on the cap's face
-  const cwB = capSolid({ S, t: 0.0025, sleeveWall: EXH.wall });
+  // PRINT 3 (black): the outlet cap, pressed onto the end of the black spigot where it stands out of the sleeve; the air
+  // leaves straight out through the spigot's bore, with stainless insect mesh in a rebate on the cap's face
+  const spA = (EXH.slotW - 0.001) / 2, spB = (EXH.slotH - 0.001) / 2;
+  const cwB = capSolid({ cx: S.xc, cy: (S.y0 + S.y1) / 2, zEnd: S.z1 + EXH.stub, sa: spA, sb: spB, ia: spA - EXH.spigotWall, ib: spB - EXH.spigotWall, t: 0.0025 });
   {
     const m = printMesh(cwB, MAT.asa);
     m.userData.role = 'printB';
     const k = cwB.cap, mm = (v) => Math.round(v * 1000);
-    tip(m, 'Outlet cap (print 3, black)', `A rectangular frame in black ASA (UV-stable), ${mm(k.outer[0])} × ${mm(k.outer[1])} × ${mm(k.zf - k.zb)} mm. It slides 8 mm over the sleeve's outside end on neutral-cure silicone and stops on the end, so the ${mm(k.bore[0])} × ${mm(k.bore[1])} bore runs straight out, flush (${Math.round(k.bore[0] * k.bore[1] * 1e6).toLocaleString('en-AU')} mm² before the mesh). Stainless insect mesh is glued into a 1 mm rebate on its face. The run falls 1° outwards, so rain or condensate that gets in drains back out`);
+    tip(m, 'Outlet cap (print 3, black)', `A ${mm(k.outer[0])} × ${mm(k.outer[1])} × ${mm(k.zf - k.zb)} mm frame in black ASA (UV-stable). The black transition's spigot runs right through the sleeve and stands ${mm(EXH.stub)} mm out of it; this cap presses onto that stub on ${k.ribs} crush ribs (${(k.interference * 1000).toFixed(1)} mm interference) until it stops on the spigot's end, so the ${mm(k.bore[0])} × ${mm(k.bore[1])} bore runs straight out, flush (${Math.round(k.area * 1e6).toLocaleString('en-AU')} mm² before the mesh). A bead of neutral-cure silicone round the spigot where it leaves the sleeve seals the gap behind the cap. Stainless insect mesh is glued into a 1 mm rebate on its face. The run falls 1° outwards, so rain or condensate that gets in drains back out`);
     grp.add(m);
     const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(k.rebate[0], k.rebate[1]), MAT.mesh);
     mesh2.position.set(k.cx, k.cy, k.zr + 0.0003);
@@ -3201,7 +3202,7 @@ function runChecks() {
     }
     if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route.startsWith('pvc') ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
   }
-  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to the outlet, where the air leaves straight out through a meshed cap. Nothing reaches the nook or the inside of the leg.`);
+  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to the outlet; the black piece's spigot runs right through the sleeve and the air leaves straight out through a meshed cap pressed onto it. Nothing reaches the nook or the inside of the leg.`);
   if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
   // Ventilation reminder
   add('info', 'With the shutter down the nook has no airflow. Never run the gas burner with it closed, and give the glycol chiller and fermenters somewhere to vent (a vented slat row or leave it 100 mm up).');
@@ -3576,17 +3577,19 @@ async function exportPrints(btn) {
       `Bathroom exhaust prints for the brew nook, ${P.route === 'flex' ? 'Ø150 insulated flex' : `DN${P.route === 'pvc100' ? 100 : 150} PVC (Ø${P.pipeOD})`} run.`,
       'Each part comes as STEP (a faceted solid for CAD: Fusion, FreeCAD, Onshape, SolidWorks) and STL (for the slicer). Millimetres, as installed.',
       '', ...sizes, '',
-      'Walls are 3 mm (2 mm on the black spigot into the sleeve): set enough perimeters to print them solid (7 at 0.45 mm line width;',
+      'Walls are 3 mm (2 mm on the black spigot through the sleeve): set enough perimeters to print them solid (7 at 0.45 mm line width;',
       '  the 2 mm spigot walls come out at 4 to 5).',
       'Print 1, ceiling shoe: white PETG or ASA. Print it upside down, standing on the end of its Ø149 spigot, with tree supports',
       '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
       'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
       '  inlet to outlet; each axis of the white shoe section moves one way only, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
-      'Print 2, slot transition: black ASA (sun and heat). Print it standing on the flange. EPDM foam tape on the flange face,',
-      '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
-      'Print 3, outlet cap: black ASA. Print it face down. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone',
-      '  until it stops on the sleeve end, then glue stainless insect mesh into the 1 mm rebate on its face.',
+      'Print 2, slot transition: black ASA (sun and heat). Print it standing on the end of its spigot, with a brim and tree supports',
+      '  under the flange. EPDM foam tape on the flange face; the 49 x 239 spigot goes right through the stainless sleeve and',
+      '  stands 13 mm out of its outside end.',
+      'Print 3, outlet cap: black ASA. Print it face down. Glue stainless insect mesh into the 1 mm rebate on its face. Run a bead',
+      '  of neutral-cure silicone round the spigot where it leaves the sleeve, then press the cap onto the spigot until it stops',
+      '  on the spigot end (crush ribs inside the socket give an even press fit).',
       'All three follow the planner\'s current settings: change the nook or the pipe there and download again.', '',
     ].join('\r\n') });
     const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, makeZip(files));

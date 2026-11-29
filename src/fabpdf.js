@@ -720,9 +720,9 @@ function makeFabPdf(jsPDF, D) {
       // side frame and outlet cap phantoms
       pen(THIN, ACC, [1.2, 0.6, 0.3, 0.6]); doc.rect(PX(RLw), PZ(0), (RLw - 70) * sP, 25 * sP); pen(THIN, INK);
       txt('SIDE FRAME', PX(85), PZ(25) + 3, { size: 5, color: ACC, align: 'center' });
-      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3), PZ(E5.proud - 8), (E5.outerW + 6) * sP, 12 * sP);
+      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 0.1), PZ(E5.proud + 1), (E5.outerW + 0.2) * sP, 15 * sP);
       doc.rect(PX(xs1 + 6), PZ(-d - E5.proud - 4), (E5.outerW + 12) * sP, 4 * sP); pen(THIN, INK);
-      txt('PRINTED CAP + MESH', PX(E5.xc), PZ(E5.proud + 4) + 3.5, { size: 5, color: CL, align: 'center' });
+      txt('PRINTED CAP + MESH ON THE SPIGOT', PX(E5.xc), PZ(E5.proud + 16) + 3.5, { size: 5, color: CL, align: 'center' });
       txt('TRANSITION FLANGE', PX(E5.xc), PZ(-d - E5.proud - 4) - 1.5, { size: 5, color: CL, align: 'center' });
       // dims
       dimH(PX(0), PX(xs0), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(-d - E5.proud), f0(xs0), { size: 6 });
@@ -745,9 +745,9 @@ function makeFabPdf(jsPDF, D) {
         'exhaust air can reach the inside of the leg.',
         'Coat inside and out with the frame.',
         'Clear area 12 000 sq mm (about 68 % of Ø150).',
-        'Printed parts (ASA): transition inside on an',
-        'EPDM cord; outlet cap outside on silicone,',
-        'stainless insect mesh; the air goes straight out.',
+        'Printed parts (ASA): the transition spigot runs',
+        'right through and stands 13 out; a meshed cap',
+        'presses onto it. The air goes straight out.',
       ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
     }
     if (D.rivnuts.fromTop) {

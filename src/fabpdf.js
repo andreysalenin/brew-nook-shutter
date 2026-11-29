@@ -722,7 +722,8 @@ function makeFabPdf(jsPDF, D) {
       txt('SIDE FRAME', PX(85), PZ(25) + 3, { size: 5, color: ACC, align: 'center' });
       pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 0.1), PZ(E5.proud + 1), (E5.outerW + 0.2) * sP, 15 * sP);
       doc.rect(PX(xs1 + 6), PZ(-d - E5.proud - 4), (E5.outerW + 12) * sP, 4 * sP); pen(THIN, INK);
-      txt('PRINTED CAP + MESH ON THE SPIGOT', PX(E5.xc), PZ(E5.proud + 16) + 3.5, { size: 5, color: CL, align: 'center' });
+      txt('PRINTED CAP + MESH,', PX(E5.xc) + 4, PZ(E5.proud + 16) + 7, { size: 5, color: CL, align: 'center' });
+      txt('PRESSED ON THE SPIGOT', PX(E5.xc) + 4, PZ(E5.proud + 16) + 9.6, { size: 5, color: CL, align: 'center' });
       txt('TRANSITION FLANGE', PX(E5.xc), PZ(-d - E5.proud - 4) - 1.5, { size: 5, color: CL, align: 'center' });
       // dims
       dimH(PX(0), PX(xs0), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(-d - E5.proud), f0(xs0), { size: 6 });
@@ -744,7 +745,7 @@ function makeFabPdf(jsPDF, D) {
         'seal weld all round on both faces, so no',
         'exhaust air can reach the inside of the leg.',
         'Coat inside and out with the frame.',
-        'Clear area 12 000 sq mm (about 68 % of Ø150).',
+        `Clear ${(E5.slotW * E5.slotH).toLocaleString('en-AU')} sq mm; the printed spigot inside${E5.airArea ? ` leaves ${E5.airArea.toLocaleString('en-AU')}` : ''}.`,
         'Printed parts (ASA): the transition spigot runs',
         'right through and stands 13 out; a meshed cap',
         'presses onto it. The air goes straight out.',

@@ -7812,12 +7812,32 @@ function smoothRings(path, M, N, frame, shape, tOf) {
   return { F, inner, outer, report: rep };
 }
 
+// rings from an analytic model's at(u) → { C, T, Wd, Hd, a, b, n } and wall(u): the agents' contract
+function ringsFromModel(model, M, N, phase) {
+  const F = [], inner = [], outer = [], rep = [];
+  for (let i = 0; i <= M; i++) {
+    const u = i / M, q = model.at(u), t = model.wall(u);
+    // curvature by central difference of the tangent along arc length
+    const e = 1e-3, qa = model.at(Math.max(0, u - e)), qb = model.at(Math.min(1, u + e));
+    const K = vmul(vsub(qb.T, qa.T), 1 / (model.L * (Math.min(1, u + e) - Math.max(0, u - e))));
+    F.push({ C: q.C, T: q.T, Wd: q.Wd, Hd: q.Hd, K });
+    inner.push(seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
+    outer.push(seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
+    const ka = Math.hypot(...K), Nk = ka > 1e-6 ? vmul(K, 1 / ka) : [0, 0, 0];
+    const dep = 2 * Math.hypot(q.a * vdot(Nk, q.Wd), q.b * vdot(Nk, q.Hd));
+    rep.push({ s: u * model.L, area: seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
+      floor: Math.min(...inner[i].map((pt) => pt[1])), top: Math.max(...outer[i].map((pt) => pt[1])), Hy: q.Hd[1] });
+  }
+  return { F, inner, outer, report: rep };
+}
+
 /* PRINT 1: the ceiling shoe (white). A 3 mm flange on the ceiling over the old grille, a spigot up into the
    bathroom duct, and a duct whose centre line turns smoothly from straight down to the pipe axis while it moves
    across to the brick. The section stays round at both ends and flattens (an ellipse, never more than ~2.8:1)
    only as far as the bend needs, with its area easing from the duct's to the pipe's. Ends in a socket with a stop
    for the PVC, or a spigot for the flex. */
 function shoeSolid(p) {
+  if (p.model) { const D = ringsFromModel(p.model, 96, 96, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
   const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
   const N = 96, M = 96;
   const P0 = [xv, H - tf, zv];
@@ -7864,7 +7884,11 @@ function shoeSolid(p) {
     if (!best || score > best.score) best = { score, arMax, half, ok, rd };
   }
   const D = smoothRings(pathFine, M, N, frame, shapeFor(best.arMax, best.half), tOf);
-  globalThis.__dbg = { x, uK, best, rows: D.F.filter((_, i) => i % 8 === 0).map((f, i) => { const ka = Math.hypot(...f.K); const Nk = vmul(f.K, 1 / (ka || 1)); return [i * 8, Math.round(1000 / ka), +vdot(Nk, f.Hd).toFixed(2), +vdot(Nk, f.Wd).toFixed(2), f.T.map((v) => +v.toFixed(2))]; }) };
+  return assembleShoe(p, D, (u) => pathFine.at(u).C, { hardOK: best.ok, aspectPlan: best.arMax });
+}
+function assembleShoe(p, D, centreAt, extra) {
+  const { H, xv, zv, t, tf, flange, spOut, spIn, hs, mode, rSock, sockLen } = p;
+  const N = D.inner[0].length, M = D.inner.length - 1;
   const B = new SolidBuilder();
   const FO = rrOffsets(flange, flange, 0.014, 0.014);
   const fTop = FO.map(([a, b]) => [xv + a, H, zv - b]), fBot = FO.map(([a, b]) => [xv + a, H - tf, zv - b]);
@@ -7889,8 +7913,8 @@ function shoeSolid(p) {
     B.strip(iE, iE1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, iE1, qE.T);
   }
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => pathFine.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
-    summary: { ...summ, hardOK: best.ok, aspectPlan: best.arMax, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 
@@ -7899,6 +7923,7 @@ function shoeSolid(p) {
    exponent 2 → 10) with its area easing from the pipe's to the slot's. Then a flange that stops on the sleeve end
    and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
+  if (p.model) { const D = ringsFromModel(p.model, 80, RR_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
   const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
@@ -7914,6 +7939,14 @@ function transitionSolid(p) {
   const shape = (u) => { const e = sm5(u), n = 2 + (nS - 2) * e, A = A0 + (A1 - A0) * e, h = r0 + (hI - r0) * e; return { w: A / (seK(n) * h), h, n, A }; };
   const tStart = mode === 'socket' ? rSock + t - r0 : t;
   const D = smoothRings(path, M, N, { transport: false, phase: Math.PI / 2 }, shape, (u) => t + (tStart - t) * (1 - sm5(u / 0.2)));
+  return assembleTransition(p, D, (u) => path.at(u).C, { hardOK: D.report.every((q) => q.inside >= 0.004) });
+}
+function assembleTransition(p, D, centreAt, extra) {
+  const { t, S, slotW, slotH, W, mode, rSock, sockLen } = p;
+  const N = D.inner[0].length, M = D.inner.length - 1;
+  const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
+  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
+  const cx = S.xc, cy = (S.y0 + S.y1) / 2;
   const B = new SolidBuilder();
   const q0 = D.F[0], i0 = D.inner[0], o0 = D.outer[0];
   const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(q0.T, d)));
@@ -7940,8 +7973,8 @@ function transitionSolid(p) {
   B.annulus(S1, I1, [0, 0, 1]);
   B.strip(D.inner[M], I1, -1);
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => path.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
-    summary: { ...summ, hardOK: D.report.every((q) => q.inside >= 0.004), minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 
@@ -8053,6 +8086,960 @@ function makeZip(files) {
   return new Blob([...parts, ...cent, new Uint8Array(end.buffer)], { type: 'application/zip' });
 }
 
+/* =============================================================================================
+   WHITE CEILING SHOE: analytic flow-path model. Plain JavaScript: no imports/exports, no DOM, no THREE;
+   every helper is prefixed ws_. Units: metres, world axes (x across towards the brick, y up, z forward).
+
+   CENTRE LINE. The unit tangent is written in pitch e and heading ψ,
+        T(s) = [cos e·sin ψ, sin e, cos e·cos ψ]          (s = arc length, 0 … L)
+   with two C2 laws built from one "smooth trapezoid" rate k(x; r1, r2) (smootherstep ramp up over r1, hold,
+   smootherstep ease-off over r2; its integral J is closed form):
+     • PITCH: straight down for l0 (usually 0), then e = −90° + θ, θ = Θ·Jq(x)/Jq(1) on the turn x = (s − l0)/Lt,
+       Θ = 90° − φf (φf = the 1° fall), then e = −φf on the straight Ls to the outlet. The rate is q = k·w with
+       w = (b0 + c)/(b + c), c = wall + 4 mm: it scales the turning rate to the local half-depth b of the section in
+       the bend plane, so a REDUCING section (pvc100) keeps a uniform inside clearance while it shrinks (w ≡ 1
+       otherwise, and θ is a closed-form polynomial).
+     • HEADING: ψ = ψ0·(1 − G(σ/Σ)) in the HORIZONTAL arc length σ(s) = ∫cos e ds: held at ψ0 for x0·Σ, then a plan
+       bend with the same smooth-trapezoid rate (ramps ≥ 40 % of it) easing to zero at the outlet.
+   The split decouples the end conditions: the plan law alone fixes ψ0 and Σ from the plan offset (1-D Newton on
+   the chord angle), and Lt, Ls follow from a 2 × 2 LINEAR system in (Σ, drop − l0), because the normalised turn
+   shape does not depend on Lt. T(0) = [0, −1, 0] and T(L) = T1 exactly; the end point is hit to quadrature
+   accuracy (~1e-12 m) and the residual is blended out, so C(1) = C1 exactly. κ² = θ'² + cos⁴e·(dψ/dσ)²: zero at
+   both ends, continuous everywhere (the curve is C4 where w ≡ 1, C2+ otherwise).
+   FRAME: rotation-minimising in closed form: (Wd, Hd) = (P, E) rotated by χ about T, with P = ∂T/∂ψ / cos e
+   (horizontal, across), E = ∂T/∂e (pitch normal) and χ' = −ψ'(s)·sin e (no spin about T); χ(0) aligns the section
+   axes with the bend directions where the bends are tightest (in practice χ ≈ 0: the bends are nearly planar).
+   SECTION: ellipse |x/a|² + |y/b|² = 1 in (Wd, Hd); a = across, b = in the plane of the down→forward bend. Each
+   runs MONOTONICALLY from 0.0715 to riEnd with one smootherstep window, so neither axis ever reverses.
+   The free constants v = [l1, r2, lb, x0, pp, l0] are chosen by a small search (grid + pattern search) that
+   maximises the worst R/D under the hard constraints, with a small charge for steep section changes and for an
+   Idelchik-based loss estimate. See DESIGN.md.
+   ============================================================================================= */
+
+function ws_S(x) { if (x <= 0) return 0; if (x >= 1) return 1; return x * x * x * (x * (6 * x - 15) + 10); }
+function ws_dS(x) { if (x <= 0 || x >= 1) return 0; const y = x * (1 - x); return 30 * y * y; }
+function ws_IS(x) { if (x <= 0) return 0; if (x >= 1) return x - 0.5; const x2 = x * x; return x2 * x2 * (x * (x - 3) + 2.5); } // ∫0^x S
+function ws_now() { return typeof performance !== 'undefined' && performance && performance.now ? performance.now() : Date.now(); }
+function ws_cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+
+// Gauss–Legendre nodes/weights on [0, 1]: 16-point (computed once) and 3-point
+function ws_gl16() {
+  if (ws_gl16.c) return ws_gl16.c;
+  const n = 16, x = [], w = [];
+  for (let i = 1; i <= n; i++) {
+    let z = Math.cos((Math.PI * (i - 0.25)) / (n + 0.5)), pp = 1;
+    for (let it = 0; it < 100; it++) {
+      let p1 = 1, p2 = 0;
+      for (let j = 1; j <= n; j++) { const p3 = p2; p2 = p1; p1 = ((2 * j - 1) * z * p2 - (j - 1) * p3) / j; }
+      pp = (n * (z * p1 - p2)) / (z * z - 1);
+      const z1 = z; z = z1 - p1 / pp;
+      if (Math.abs(z - z1) < 1e-15) break;
+    }
+    x.push((1 - z) / 2); w.push(1 / ((1 - z * z) * pp * pp));
+  }
+  ws_gl16.c = { x, w };
+  return ws_gl16.c;
+}
+function ws_gl3() { const d = Math.sqrt(0.6) / 2; return { x: [0.5 - d, 0.5, 0.5 + d], w: [5 / 18, 8 / 18, 5 / 18] }; }
+
+/* ---------------- the job: routes, geometry, rules ---------------- */
+function ws_route(route) {
+  if (route === 'pvc') return { r: 0.080, riEnd: 0.0768, socket: true };
+  if (route === 'pvc100') return { r: 0.055, riEnd: 0.0518, socket: true };
+  if (route === 'flex') return { r: 0.100, riEnd: 0.0715, socket: false };
+  return null;
+}
+function ws_rules(over) {
+  return Object.assign({
+    inside: 0.004,          // m: inside radius of every bend at the outer wall (R − outer half-depth along the normal)
+    ceilMargin: 0.0008,     // m below the flange underside (phased in: the wall leaves the flange at half the duct's descent)
+    brick: 0.002,           // m off the brick
+    expandDeg: 7,           // max wall angle of a growing axis, and of the equivalent cone (area growth)
+    contractDeg: 30,        // max wall angle of a shrinking axis (peak of the smootherstep; 60° included, a smooth nozzle)
+    rampMin: 0.2 * 0.143,   // m: shortest curvature ramp (pitch onset, pitch ease-off, plan ease-off), 0.2 × inlet D
+    planEase: 0.4,          // the plan bend eases off over at least 40 % of its length (and ramps up as gently when held)
+    lossWeight: 0.05,       // secondary score: estimated loss coefficient (0.1 of K is worth 0.005 of R/D)
+    tol: 1e-7,              // m, numerical tolerance on the checks
+  }, over || {});
+}
+function ws_geom(p, gap) {
+  const W = p.W ?? 1.608, H = p.H ?? 2.665, xv = p.xv ?? 1.388, zv = p.zv ?? 0.42;
+  const fall = p.fall ?? Math.tan(Math.PI / 180), Lz = p.Lz ?? 0.22, route = p.route ?? 'pvc';
+  const R = ws_route(route);
+  if (!R) return null;
+  const r0 = 0.0715, t = 0.003, rules = ws_rules(p.rules);
+  const xe = W - R.r - 0.013, zE = zv + Lz, ye = H - gap - R.r - Lz * fall;
+  return {
+    W, H, xv, zv, fall, Lz, route, gap, r: R.r, riEnd: R.riEnd, r0, t, rules,
+    tEnd: R.socket ? R.r + 0.0003 + t - R.riEnd : t,
+    C0: [xv, H - 0.003, zv], C1: [xe, ye, zE], Dy: H - 0.003 - ye, dx: xe - xv, dz: Lz,
+    yFl: H - 0.003, xLim: W - rules.brick, Th: Math.PI / 2 - Math.atan(fall), phiF: Math.atan(fall),
+    shrink: R.riEnd < r0 - 1e-9, grow: R.riEnd > r0 + 1e-9,
+  };
+}
+function ws_wall(G, u) { return G.t + (G.tEnd - G.t) * ws_S((u - 0.8) / 0.2); }
+
+/* ---------------- the laws ---------------- */
+// pitch-rate trapezoid on x = s/Lt ∈ [0, 1] and its integral
+// (r1 = 0 allowed: the rate then starts at full value)
+function ws_turnK(x, r1, r2) { if (x < 0 || x > 1) return 0; if (x < r1) return ws_S(x / r1); if (x > 1 - r2) return ws_S((1 - x) / r2); return 1; }
+function ws_turnJ(x, r1, r2) {
+  const J1 = 1 - 0.5 * (r1 + r2);
+  if (x <= 0) return 0;
+  if (x >= 1) return J1;
+  if (x < r1) return r1 * ws_IS(x / r1);
+  if (x > 1 - r2) return J1 - r2 * ws_IS((1 - x) / r2);
+  return 0.5 * r1 + (x - r1);
+}
+/* plan law on x = σ/Σ: out[0] = G(x) (0 → 1), out[1] = G'(x). The heading is held for x < x0, then the plan bend
+   runs on y = (x − x0)/(1 − x0) with the same smooth-trapezoid rate as the pitch: ramp-up share p1 (0 when x0 = 0:
+   the plan curvature may start at once, it costs nothing while the duct is still vertical), ease-off share p2. */
+function ws_planGg(x, pl, out) {
+  const x0 = pl.x0, p1 = pl.p1, p2 = pl.p2, w = 1 - x0, J1 = 1 - 0.5 * (p1 + p2);
+  if (x >= 1) { out[0] = 1; out[1] = 0; return; }
+  if (x <= x0) { out[0] = 0; out[1] = x0 > 0 || p1 > 0 ? 0 : 1 / (w * J1); return; }
+  const y = (x - x0) / w;
+  out[0] = ws_turnJ(y, p1, p2) / J1;
+  out[1] = ws_turnK(y, p1, p2) / (w * J1);
+}
+function ws_planLaw(x0, pp) { return x0 > 1e-9 ? { x0, p1: Math.min(0.5, pp), p2: Math.min(0.5, pp) } : { x0: 0, p1: 0, p2: pp }; }
+
+/* normalised pitch turn: θ(x) (0 → Θ) and θ'(x) on x ∈ [0, 1], plus ct = ∫sin θ, st = ∫cos θ (horizontal and
+   vertical travel per unit turn length). beta > 0: the section's b shrinks over x ∈ [0, β] (b0 → b1) and the rate
+   carries the factor w = (b0 + c)/(b + c); otherwise w ≡ 1 and everything is closed form. */
+function ws_turnProfile(Th, r1, r2, beta, b0, b1, c, M) {
+  const gl = ws_gl16();
+  let th, rate, peak;
+  if (!(beta > 0) || Math.abs(b1 - b0) < 1e-12) {
+    const J1 = 1 - 0.5 * (r1 + r2);
+    th = (x) => (Th * ws_turnJ(x, r1, r2)) / J1;
+    rate = (x) => (Th * ws_turnK(x, r1, r2)) / J1;
+    peak = Th / J1;
+    beta = 0;
+  } else {
+    M = M || 96;
+    const q = (x) => (ws_turnK(x, r1, r2) * (b0 + c)) / (b0 + (b1 - b0) * ws_S(x / beta) + c);
+    const g3 = ws_gl3(), J = new Float64Array(M + 1), Q = new Float64Array(M + 1);
+    for (let i = 0; i < M; i++) {
+      const a = i / M;
+      let v = 0;
+      for (let k = 0; k < 3; k++) v += g3.w[k] * q(a + g3.x[k] / M);
+      J[i + 1] = J[i] + v / M; Q[i] = q(a);
+    }
+    Q[M] = 0;
+    const sc = Th / J[M], hM = 1 / M;
+    th = (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return Th;
+      const f0 = x * M, i = Math.min(M - 1, Math.floor(f0)), f = f0 - i, f2 = f * f, f3 = f2 * f;
+      return sc * ((2 * f3 - 3 * f2 + 1) * J[i] + (f3 - 2 * f2 + f) * hM * Q[i] + (-2 * f3 + 3 * f2) * J[i + 1] + (f3 - f2) * hM * Q[i + 1]);
+    };
+    rate = (x) => sc * q(x);
+    peak = null; // found on demand (ws_peak)
+  }
+  let ct = 0, st = 0;
+  const c1 = Math.min(r1, 1 - r2), c2 = 1 - r2, cb = beta > 0 && beta < 1 ? beta : -1;
+  const piece = (a, b) => {
+    if (cb > a && cb < b) { piece(a, cb); piece(cb, b); return; }
+    if (b - a <= 1e-12) return;
+    for (let k = 0; k < 16; k++) { const v = th(a + (b - a) * gl.x[k]), w = (b - a) * gl.w[k]; ct += w * Math.sin(v); st += w * Math.cos(v); }
+  };
+  piece(0, c1); piece(c1, c2); piece(c2, 1);
+  return { th, rate, peak, ct, st, r1, r2, beta };
+}
+function ws_peak(prof) {
+  if (prof.peak === null) { let pk = 0; for (let i = 0; i <= 2000; i++) pk = Math.max(pk, prof.rate(i / 2000)); prof.peak = pk; }
+  return prof.peak;
+}
+
+/* plan curve: heading ψ0 and horizontal length Σ that reach the plan offset (dx, dz) with heading 0 at the end */
+function ws_planSolve(dx, dz, pl) {
+  const ax = Math.abs(dx), sx = dx < 0 ? -1 : 1;
+  if (!(dz > 0)) return null;
+  if (ax < 1e-9) return { psi0: 0, Sig: dz, pl };
+  const w = 1 - pl.x0, cuts = [0, pl.x0, pl.x0 + pl.p1 * w, 1 - pl.p2 * w, 1].filter((v, i, a) => i === 0 || v > a[i - 1] + 1e-12);
+  // quadrature nodes of the law once: m(x) = 1 − G(x)
+  const gl = ws_gl16(), gg = [0, 0], mx = [], wx = [];
+  for (let sgm = 0; sgm + 1 < cuts.length; sgm++) {
+    const a = cuts[sgm], b = cuts[sgm + 1];
+    for (let k = 0; k < 16; k++) { ws_planGg(a + (b - a) * gl.x[k], pl, gg); mx.push(1 - gg[0]); wx.push((b - a) * gl.w[k]); }
+  }
+  const nq = mx.length, f = [0, 0, 0, 0];
+  // Fs = ∫sin(p·m), Fc = ∫cos(p·m) and their p-derivatives; chord angle φ(p) = atan2(Fs, Fc)
+  const F = (p) => {
+    let fs = 0, fc = 0, ds = 0, dc = 0;
+    for (let k = 0; k < nq; k++) { const a = p * mx[k], sn = Math.sin(a), cs = Math.cos(a), w = wx[k]; fs += w * sn; fc += w * cs; ds += w * mx[k] * cs; dc -= w * mx[k] * sn; }
+    f[0] = fs; f[1] = fc; f[2] = ds; f[3] = dc;
+    return Math.atan2(fs, fc);
+  };
+  const target = Math.atan2(ax, dz);
+  let lo = 0, hi = 0.95 * Math.PI;
+  if (F(hi) < target) return null;
+  // Newton on φ(p) = target, safeguarded by bisection
+  let p = Math.min(hi, 2 * target);
+  for (let it = 0; it < 40; it++) {
+    const r = F(p) - target;
+    if (r > 0) hi = p; else lo = p;
+    if (Math.abs(r) < 1e-14) break;
+    const dphi = (f[1] * f[2] - f[0] * f[3]) / (f[0] * f[0] + f[1] * f[1]);
+    let np = p - r / dphi;
+    if (!(np > lo && np < hi)) np = 0.5 * (lo + hi);
+    if (Math.abs(np - p) < 1e-15) { p = np; break; }
+    p = np;
+  }
+  F(p);
+  return { psi0: sx * p, Sig: Math.hypot(dx, dz) / Math.hypot(f[0], f[1]), pl };
+}
+
+/* ---------------- centre line + frame tables (N uniform steps in s) ---------------- */
+function ws_buildPath(G, plan, prof, N, l0) {
+  const { phiF, Th } = G, sF = Math.sin(phiF), cF = Math.cos(phiF);
+  l0 = Math.max(0, l0 || 0);
+  const Dy = G.Dy - l0, det = prof.ct * sF - prof.st * cF;
+  // (vertical lead-in l0, then) Lt·ct + Ls·cos φf = Σ ;  Lt·st + Ls·sin φf = drop − l0
+  const Lt = (plan.Sig * sF - Dy * cF) / det, Ls = (prof.ct * Dy - prof.st * plan.Sig) / det;
+  if (!(Lt > 0)) return { ok: false, fail: 'no turn length lands on the outlet' };
+  if (!(Ls > -1e-9)) return { ok: false, fail: `the turn needs ${((Lt * prof.ct - plan.Sig) * 1000).toFixed(0)} mm more forward run than Lz allows`, short: Lt * prof.ct - plan.Sig };
+  const L = l0 + Lt + Math.max(0, Ls), { psi0, Sig, pl } = plan, th = prof.th, gg = [0, 0], Le = l0 + Lt;
+  const n1 = N + 1, h = L / N;
+  const S = new Float64Array(n1), SG = new Float64Array(n1), X = new Float64Array(n1), Y = new Float64Array(n1), Z = new Float64Array(n1), CH = new Float64Array(n1);
+  const TH = new Float64Array(n1), KE = new Float64Array(n1), PS = new Float64Array(n1), DP = new Float64Array(n1);
+  const thAt = (s) => (s <= l0 ? 0 : s < Le ? th((s - l0) / Lt) : Th);
+  // state [σ, x, y, z, χ]; derivative (χ' = −ψ'(s)·sin e: rotation-minimising)
+  const d = new Float64Array(20);
+  const der = (s, sg, o) => {
+    const t = thAt(s), ce = Math.sin(t), se = -Math.cos(t);
+    ws_planGg(sg <= 0 ? 0 : sg >= Sig ? 1 : sg / Sig, pl, gg);
+    const ps = psi0 * (1 - gg[0]), dps = (-psi0 * gg[1]) / Sig;
+    d[o] = ce; d[o + 1] = ce * Math.sin(ps); d[o + 2] = se; d[o + 3] = ce * Math.cos(ps); d[o + 4] = -dps * ce * se;
+  };
+  let s0 = 0, s1 = G.C0[0], s2 = G.C0[1], s3 = G.C0[2], s4 = 0;
+  X[0] = s1; Y[0] = s2; Z[0] = s3;
+  for (let i = 0; i < N; i++) {
+    const s = i * h;
+    der(s, s0, 0);
+    der(s + h / 2, s0 + (h / 2) * d[0], 5);
+    der(s + h / 2, s0 + (h / 2) * d[5], 10);
+    der(s + h, s0 + h * d[10], 15);
+    const k = h / 6;
+    s0 += k * (d[0] + 2 * d[5] + 2 * d[10] + d[15]); s1 += k * (d[1] + 2 * d[6] + 2 * d[11] + d[16]);
+    s2 += k * (d[2] + 2 * d[7] + 2 * d[12] + d[17]); s3 += k * (d[3] + 2 * d[8] + 2 * d[13] + d[18]); s4 += k * (d[4] + 2 * d[9] + 2 * d[14] + d[19]);
+    S[i + 1] = (i + 1) * h; SG[i + 1] = s0; X[i + 1] = s1; Y[i + 1] = s2; Z[i + 1] = s3; CH[i + 1] = s4;
+  }
+  S[N] = L;
+  const res = [G.C1[0] - X[N], G.C1[1] - Y[N], G.C1[2] - Z[N]];
+  for (let i = 0; i <= N; i++) {
+    const s = S[i];
+    TH[i] = thAt(s); KE[i] = s > l0 && s < Le ? prof.rate((s - l0) / Lt) / Lt : 0;
+    ws_planGg(i === N ? 1 : Math.min(1, Math.max(0, SG[i] / Sig)), pl, gg);
+    PS[i] = psi0 * (1 - gg[0]); DP[i] = (-psi0 * gg[1]) / Sig;
+    const b = ws_S(s / L);
+    X[i] += res[0] * b; Y[i] += res[1] * b; Z[i] += res[2] * b;
+  }
+  // section orientation: 4θ circular mean of the bend direction in the section frame, weights κ⁴
+  let sw = 0, cw = 0;
+  for (let i = 0; i <= N; i++) {
+    const ce = Math.sin(TH[i]), kp = ce * ce * DP[i], ke = KE[i], k2 = ke * ke + kp * kp;
+    if (k2 < 1e-12) continue;
+    const beta = Math.atan2(kp, ke) + CH[i], w = k2 * k2;
+    sw += w * Math.sin(4 * beta); cw += w * Math.cos(4 * beta);
+  }
+  const chi0 = sw || cw ? -0.25 * Math.atan2(sw, cw) : 0;
+  for (let i = 0; i <= N; i++) CH[i] += chi0;
+  return { ok: true, prof, plan, l0, Lt, Ls: Math.max(0, Ls), L, N, h, chi0, res, S, SG, X, Y, Z, CH, TH, KE, PS, DP };
+}
+
+/* ---------------- section schedules (a across along Wd, b in the bend plane along Hd) ---------------- */
+function ws_win(v0, v1, u0, u1) {
+  if (Math.abs(v1 - v0) < 1e-12 || !(u1 > u0)) return { f: () => v0, d: () => 0, v0, v1, u0: 0, u1: 1 };
+  const w = u1 - u0;
+  return { f: (u) => v0 + (v1 - v0) * ws_S((u - u0) / w), d: (u) => ((v1 - v0) * ws_dS((u - u0) / w)) / w, v0, v1, u0, u1 };
+}
+function ws_sectionVariants(G, P) {
+  const a0 = G.r0, a1 = G.riEnd, L = P.L, R = G.rules;
+  if (!G.grow && !G.shrink) return [{ kind: 'round', A: ws_win(a0, a0, 0, 1), B: ws_win(a0, a0, 0, 1) }];
+  if (G.grow) {
+    // b keeps the inlet size until the turn starts to ease off, then grows; a grows over the whole length
+    const uh = (P.l0 + P.Lt * (1 - P.prof.r2)) / L, ut = (P.l0 + P.Lt) / L;
+    const lmin = (1.875 * (a1 - a0)) / Math.tan((R.expandDeg * Math.PI) / 180) / L;
+    return [uh, ut].map((ub) => ({ kind: 'grow', A: ws_win(a0, a1, 0, 1), B: ws_win(a0, a1, Math.max(0, Math.min(ub, 1 - lmin)), 1) }));
+  }
+  // reduction: b over the first β of the turn (the turn rate follows it), then a over the rest of the length
+  // (a shrinking straight after b keeps the section from staying oblong; holding a until after the plan bend saves
+  // only ~1 % of the loss estimate and runs the duct against the brick margin)
+  const ub0 = P.l0 / L, ub1 = (P.l0 + P.prof.beta * P.Lt) / L;
+  return [{ kind: 'shrink', A: ws_win(a0, a1, ub1, 1), B: ws_win(a0, a1, ub0, ub1) }];
+}
+
+/* ---------------- constraints and loss heuristics on the path's nodes ---------------- */
+// path-only quantities per node (shared by all section variants of a path)
+function ws_prep(P) {
+  if (P.pre) return P.pre;
+  const n1 = P.N + 1, o = {};
+  for (const k of ['ce', 'se', 'kp', 'k', 'sb', 'cb', 'sc', 'cc', 'sp', 'cp']) o[k] = new Float64Array(n1);
+  for (let i = 0; i < n1; i++) {
+    const ce = Math.sin(P.TH[i]), se = -Math.cos(P.TH[i]), kp = ce * ce * P.DP[i], ke = P.KE[i], k = Math.hypot(ke, kp), chi = P.CH[i];
+    o.ce[i] = ce; o.se[i] = se; o.kp[i] = kp; o.k[i] = k; o.sc[i] = Math.sin(chi); o.cc[i] = Math.cos(chi);
+    if (k > 1e-6) { const beta = Math.atan2(kp, ke) + chi; o.sb[i] = Math.sin(beta); o.cb[i] = Math.cos(beta); }
+    o.sp[i] = Math.sin(P.PS[i]); o.cp[i] = Math.cos(P.PS[i]);
+  }
+  P.pre = o;
+  return o;
+}
+function ws_evaluate(G, P, sec, margin) {
+  const R = G.rules, N = P.N, L = P.L, Q = ws_prep(P), insideReq = R.inside + (margin || 0);
+  let minRD = Infinity, minIn = Infinity, maxTop = -Infinity, maxX = -Infinity, floorRise = 0, maxExp = 0, maxCon = 0, maxEq = 0, maxAsp = 1, maxAspRate = 0;
+  let uMinRD = 0, uMinIn = 0, prevFloor = 0, prevLevel = false, minRDpitch = Infinity, minRDplan = Infinity;
+  // loss estimate (referred to the inlet velocity): Idelchik's 90° bend factor B1(R/D) applied per radian of turn,
+  // B1 = 0.21 (R/D)^-2.5 below R/D = 1 and 0.21 (R/D)^-0.5 above, plus wall friction λ = 0.02; × (A_in/A)²
+  let kBend = 0, kFric = 0, turn = 0, phaseOver = -Infinity;
+  const A0 = G.r0 * G.r0;
+  for (let i = 0; i <= N; i++) {
+    const u = P.S[i] / L, a = sec.A.f(u), b = sec.B.f(u), t = ws_wall(G, u), at_ = a + t, bt = b + t;
+    const ce = Q.ce[i], se = Q.se[i], kp = Q.kp[i], ke = P.KE[i], k = Q.k[i], sc = Q.sc[i], cc = Q.cc[i];
+    if (k > 1e-6) {
+      const sb = Q.sb[i], cb = Q.cb[i];
+      const rd = 1 / (2 * k * Math.sqrt(a * a * sb * sb + b * b * cb * cb));
+      if (rd < minRD) { minRD = rd; uMinRD = u; }
+      if (Math.abs(ke) >= Math.abs(kp)) minRDpitch = Math.min(minRDpitch, rd); else minRDplan = Math.min(minRDplan, rd);
+      const ins = 1 / k - Math.sqrt(at_ * at_ * sb * sb + bt * bt * cb * cb);
+      if (ins < minIn) { minIn = ins; uMinIn = u; }
+      const wq = (i === 0 || i === N ? 0.5 : 1) * P.h, vr = (A0 / (a * b)) ** 2;
+      kBend += ((rd < 1 ? 0.21 * rd ** -2.5 : 0.21 / Math.sqrt(rd)) * k * wq * vr) / (Math.PI / 2);
+      turn += k * wq;
+    }
+    kFric += ((i === 0 || i === N ? 0.5 : 1) * P.h * 0.02 * (A0 / (a * b)) ** 2) / (2 * Math.sqrt(a * b));
+    const yC = P.Y[i], xC = P.X[i];
+    const top = yC + ce * Math.sqrt(at_ * at_ * sc * sc + bt * bt * cc * cc), drop = G.yFl - yC;
+    // full limit (flange underside − 0.8 mm) once the centre is 1.6 mm down; before that the margin is phased in
+    if (drop >= 2 * R.ceilMargin) maxTop = Math.max(maxTop, top - (G.yFl - R.ceilMargin));
+    else if (i > 0) phaseOver = Math.max(phaseOver, top - (G.yFl - 0.5 * drop));
+    const sp = Q.sp[i], cp = Q.cp[i], Wx = cc * cp - sc * se * sp, Hx = -sc * cp - cc * se * sp;
+    maxX = Math.max(maxX, xC + Math.sqrt(at_ * at_ * Wx * Wx + bt * bt * Hx * Hx) - G.xLim);
+    const floor = yC - ce * Math.sqrt(a * a * sc * sc + b * b * cc * cc);
+    if (i > 0 && prevLevel) floorRise = Math.max(floorRise, floor - prevFloor);
+    prevFloor = floor; prevLevel = P.TH[i] >= Math.PI / 4 - 1e-12; // tangent within 45° of horizontal
+    const da = sec.A.d(u) / L, db = sec.B.d(u) / L, req = Math.sqrt(a * b), dreq = (da * b + a * db) / (2 * req);
+    if (da > maxExp) maxExp = da;
+    if (db > maxExp) maxExp = db;
+    if (-da > maxCon) maxCon = -da;
+    if (-db > maxCon) maxCon = -db;
+    if (dreq > maxEq) maxEq = dreq;
+    maxAsp = Math.max(maxAsp, a / b, b / a);
+    maxAspRate = Math.max(maxAspRate, Math.abs(da / a - db / b));
+  }
+  const deg = (v) => (Math.atan(v) * 180) / Math.PI;
+  const pl = P.plan.pl, pw = (1 - pl.x0) * P.plan.Sig;
+  const ramps = Math.min(P.prof.r1 * P.Lt, P.prof.r2 * P.Lt, pl.p2 * pw, pl.x0 > 0 ? pl.p1 * pw : Infinity);
+  const m = {
+    minRoverD: minRD, uMinRoverD: uMinRD, minRoverD_pitch: minRDpitch, minRoverD_plan: minRDplan,
+    minInside_mm: minIn * 1000, uMinInside: uMinIn, maxTopAboveLimit_mm: maxTop * 1000, maxXOverBrick_mm: maxX * 1000, floorRise_mm: floorRise * 1000,
+    maxAreaGrowthHalfAngleDeg: deg(Math.max(0, maxEq)), maxAxisGrowthDeg: deg(maxExp), maxAxisShrinkDeg: deg(maxCon),
+    maxAspect: maxAsp, maxAspectRate_perM: maxAspRate, minRamp_mm: ramps * 1000,
+    totalTurnDeg: (turn * 180) / Math.PI, lossK_bend: kBend, lossK_fric: kFric, lossK_est: kBend + kFric,
+  };
+  const why = [];
+  if (!(minIn >= insideReq - R.tol)) why.push(`inside radius ${(minIn * 1000).toFixed(1)} mm < ${(R.inside * 1000).toFixed(0)} mm`);
+  if (!(maxTop <= R.tol)) why.push(`outer wall ${(maxTop * 1000).toFixed(1)} mm above the ceiling limit`);
+  if (!(phaseOver <= R.tol)) why.push(`outer wall rises off the flange line near the inlet (${(phaseOver * 1000).toFixed(2)} mm)`);
+  if (!(maxX <= R.tol)) why.push(`outer wall ${(maxX * 1000).toFixed(1)} mm into the brick margin`);
+  if (!(floorRise <= R.tol)) why.push(`floor rises ${(floorRise * 1000).toFixed(2)} mm once within 45° of level`);
+  if (deg(maxExp) > R.expandDeg + 1e-6 || m.maxAreaGrowthHalfAngleDeg > R.expandDeg + 1e-6) why.push(`enlargement steeper than ${R.expandDeg}°`);
+  if (deg(maxCon) > R.contractDeg + 1e-6) why.push(`reduction steeper than ${R.contractDeg}°`);
+  if (ramps < R.rampMin - 1e-4) why.push(`curvature ramp ${(ramps * 1000).toFixed(0)} mm < ${(R.rampMin * 1000).toFixed(0)} mm`);
+  const viol = Math.max(0, R.rampMin - 1e-4 - ramps) + Math.max(0, insideReq - minIn) + Math.max(0, maxTop) + Math.max(0, phaseOver) + Math.max(0, maxX) + Math.max(0, floorRise) +
+    0.001 * Math.max(0, deg(maxCon) - R.contractDeg) + 0.001 * Math.max(0, deg(maxExp) - R.expandDeg);
+  return { feasible: why.length === 0, why, viol, m };
+}
+
+/* ---------------- search over the shape constants ---------------- */
+// one scalar: worst R/D, less a small charge for steep section changes (10° of axis wall angle = 0.004 of R/D)
+function ws_score(ev, R) {
+  if (!ev.feasible) return -10 - ev.viol * 100;
+  return ev.m.minRoverD - 0.0004 * Math.max(ev.m.maxAxisShrinkDeg, ev.m.maxAxisGrowthDeg) - (R ? R.lossWeight : 0.05) * ev.m.lossK_est;
+}
+function ws_lbMin(G) { return G.shrink ? (1.875 * (G.r0 - G.riEnd)) / Math.tan((G.rules.contractDeg * Math.PI) / 180) : 0; }
+function ws_newCtx(N, M) { return { plans: new Map(), seen: new Map(), paths: 0, evals: 0, fail: null, N: N || 40, M: M || 40 }; }
+// v = [l1 (pitch onset length, m), r2 (pitch ease-off share), lb (b-reduction length, m; 0 = none),
+//      x0 (share of the plan length with the heading held), pp (plan ease-off share), l0 (vertical lead-in, m)]
+function ws_try(G, ctx, v) {
+  const R = G.rules, l1 = v[0], r2 = v[1], lb = v[2], x0 = v[3], pp = v[4], l0 = v[5] || 0;
+  const key = `${Math.round(v[0] * 1e7)}|${Math.round(v[1] * 1e6)}|${Math.round(v[2] * 1e7)}|${Math.round(v[3] * 1e6)}|${Math.round(v[4] * 1e6)}|${Math.round((v[5] || 0) * 1e7)}`;
+  if (ctx.seen.has(key)) return ctx.seen.get(key);
+  ctx.seen.set(key, null);
+  if (!(l1 >= R.rampMin - 1e-12) || r2 < 0.08 || r2 > 0.92 || lb < 0 || x0 < 0 || x0 > 0.85 || pp < R.planEase - 1e-12 || pp > 1 || l0 < 0 || l0 > 0.6 * G.Dy) return null;
+  if (G.shrink && lb < ws_lbMin(G) - 1e-12) return null;
+  const pk = `${Math.round(x0 * 1e6)}|${Math.round(pp * 1e6)}`;
+  let plan = ctx.plans.get(pk);
+  if (plan === undefined) { plan = ws_planSolve(G.dx, G.dz, ws_planLaw(x0, pp)); ctx.plans.set(pk, plan); }
+  if (!plan) { ctx.fail = 'the plan offset cannot be reached with the outlet heading'; return null; }
+  // r1 = l1/Lt and β = lb/Lt by fixed point (Lt depends only weakly on them)
+  const sF = Math.sin(G.phiF), cF = Math.cos(G.phiF), c = G.t + R.inside;
+  let r1 = ctx.r1 || 0.2, beta = lb > 0 ? ctx.beta || 0.4 : 0, prof = null;
+  for (let it = 0; it < 6; it++) {
+    prof = ws_turnProfile(G.Th, r1, r2, beta, G.r0, G.riEnd, c, 24);
+    const Lt = (plan.Sig * sF - (G.Dy - l0) * cF) / (prof.ct * sF - prof.st * cF);
+    if (!(Lt > 0)) return null;
+    const nr1 = l1 / Lt, nb = lb > 0 ? Math.min(1 - 1e-6, lb / Lt) : 0, done = Math.abs(nr1 - r1) < 2e-5 && Math.abs(nb - beta) < 2e-5;
+    r1 = nr1; beta = nb;
+    if (done) break;
+  }
+  if (!(r1 > 0.01) || r1 + r2 > 0.97) return null;
+  ctx.r1 = r1; ctx.beta = beta;
+  prof = ws_turnProfile(G.Th, r1, r2, beta, G.r0, G.riEnd, c, ctx.M);
+  const P = ws_buildPath(G, plan, prof, ctx.N, l0);
+  ctx.paths++;
+  if (!P.ok) { ctx.fail = ctx.fail || P.fail; return null; }
+  let best = null;
+  for (const sec of ws_sectionVariants(G, P)) {
+    const ev = ws_evaluate(G, P, sec, 0.00015); // coarse grid: keep 0.15 mm in hand for the fine check
+    ctx.evals++;
+    const cand = { v: v.slice(), P, sec, ev, score: ws_score(ev, G.rules) };
+    if (!best || cand.score > best.score) best = cand;
+  }
+  ctx.seen.set(key, best);
+  return best;
+}
+// pattern search from a start point, steps halving
+function ws_refine(G, ctx, best, step0, rounds) {
+  let step = step0.slice();
+  for (let r = 0; r < rounds; r++) {
+    let moved = true, guard = 0;
+    while (moved && guard++ < 10) {
+      moved = false;
+      for (let i = 0; i < step.length; i++) for (const sg of [1, -1]) {
+        if (!(step[i] > 0)) continue;
+        const v = best.v.slice(); v[i] += sg * step[i];
+        const cand = ws_try(G, ctx, v);
+        if (cand && cand.score > best.score + 1e-9) { best = cand; moved = true; }
+      }
+    }
+    step = step.map((x) => x / 2);
+  }
+  return best;
+}
+function ws_steps(G) { const R = G.rules; return [0.5 * R.rampMin, 0.1, G.shrink ? 0.25 * ws_lbMin(G) : 0, 0.15, 0.15, 0.012]; }
+function ws_search(G, opts) {
+  opts = opts || {};
+  const ctx = ws_newCtx(opts.N, opts.M), R = G.rules, lbm = ws_lbMin(G);
+  let best = null;
+  if (opts.start) {
+    best = ws_try(G, ctx, opts.start);
+    if (best) return { best: ws_refine(G, ctx, best, ws_steps(G).map((x) => x / 2), 3), ctx };
+  }
+  // (the onset always wants to be short and the plan curvature as even as allowed: the grid starts there)
+  const L1 = [1.0005 * R.rampMin], R2 = [0.2, 0.45], LB = G.shrink ? [1.0005, 1.5].map((q) => q * lbm) : [0];
+  const PL = [[0.3, 1.02 * R.planEase], [0.6, 1.02 * R.planEase]], L0 = [0, 0.03];
+  const found = [];
+  for (const l1 of L1) for (const r2 of R2) for (const lb of LB) for (const [x0, pp] of PL) for (const l0 of L0) {
+    const cand = ws_try(G, ctx, [l1, r2, lb, x0, pp, l0]);
+    if (cand) found.push(cand);
+  }
+  if (!found.length) return { best: null, ctx };
+  // refine from the two best grid points (the landscape has a ridge where pitch and plan bends trade run length)
+  found.sort((p, q) => q.score - p.score);
+  for (const c of found.slice(0, opts.starts || 2)) { const r = ws_refine(G, ctx, c, ws_steps(G), 4); if (!best || r.score > best.score) best = r; }
+  return { best, ctx };
+}
+
+/* ---------------- public: the model ---------------- */
+function whiteShoeModel(p) {
+  const T0 = ws_now();
+  p = p || {};
+  const route = p.route ?? 'pvc', notes = [];
+  if (!ws_route(route)) return { ok: false, why: `unknown route '${route}' (use 'pvc', 'pvc100' or 'flex')`, notes, metrics: null };
+  const Lz = p.Lz ?? 0.22;
+  let gap = p.gap, auto = false;
+  if (gap === 'auto' || gap === undefined || gap === null) {
+    auto = true;
+    const g = whiteShoeMinGap(route, Lz, p);
+    if (g === null) { gap = 0.060; notes.push('no feasible gap from 12 to 60 mm: showing the 60 mm design'); } else notes.push(`gap 'auto' → ${((gap = g) * 1000).toFixed(0)} mm (smallest feasible on the 2 mm grid)`);
+  }
+  if (!(typeof gap === 'number' && isFinite(gap))) return { ok: false, why: `bad gap ${p.gap}`, notes, metrics: null };
+  const key = ws_key(p, route, Lz, gap), memo = ws_memo();
+  let out = memo.get(key);
+  if (!out) {
+    const G = ws_geom(Object.assign({}, p, { route, Lz }), gap), pre = [];
+    if (Lz < 0.16 - 1e-9 || Lz > 0.40 + 1e-9) pre.push(`Lz = ${Lz} m is outside the designed range 0.16–0.40`);
+    if (gap < 0.012 - 1e-9 || gap > 0.060 + 1e-9) pre.push(`gap = ${gap} m is outside the designed range 0.012–0.060`);
+    const sr = ws_search(G, { N: 40 });
+    out = sr.best ? ws_final(G, sr.best, pre, sr.ctx) : { ok: false, why: sr.ctx.fail || 'no centre line reaches the outlet', gap, notes: pre, metrics: null };
+    memo.set(key, out);
+    if (memo.size > 300) memo.delete(memo.keys().next().value);
+  }
+  return Object.assign({}, out, { notes: notes.concat(out.notes || []), gapAuto: auto, buildMs: ws_now() - T0 });
+}
+function ws_key(p, route, Lz, gap) { return [route, Lz, gap, p.W ?? 1.608, p.H ?? 2.665, p.xv ?? 1.388, p.zv ?? 0.42, p.fall ?? Math.tan(Math.PI / 180), p.rules ? JSON.stringify(p.rules) : ''].join('|'); }
+function ws_memo() { if (!ws_memo.m) ws_memo.m = new Map(); return ws_memo.m; }
+// rebuild the chosen design on the fine grid (400 steps: the stations of the reported checks) and package it
+function ws_final(G, best, pre, ctx) {
+  const pr = best.P.prof;
+  const prof = ws_turnProfile(G.Th, pr.r1, pr.r2, pr.beta, G.r0, G.riEnd, G.t + G.rules.inside, 256);
+  const P = ws_buildPath(G, best.P.plan, prof, 400, best.P.l0);
+  let pick = null;
+  for (const s of ws_sectionVariants(G, P)) { const ev = ws_evaluate(G, P, s); if (!pick || ws_score(ev, G.rules) > ws_score(pick.ev, G.rules)) pick = { s, ev }; }
+  return ws_package(G, P, pick.s, pick.ev, pre, ctx, best.v);
+}
+
+function ws_package(G, P, sec, ev, notes, ctx, v) {
+  const { L, N, h, Lt, l0 } = P, { psi0, Sig, pl } = P.plan, prof = P.prof, Th = G.Th, gg = [0, 0], Le = l0 + Lt;
+  const nodeT = (i) => { const ce = Math.sin(P.TH[i]), se = -Math.cos(P.TH[i]); return [ce * Math.sin(P.PS[i]), se, ce * Math.cos(P.PS[i])]; };
+  const chiD = (i) => { const ce = Math.sin(P.TH[i]), se = -Math.cos(P.TH[i]); return -P.DP[i] * ce * se; };
+  const at = (u) => {
+    u = Math.min(1, Math.max(0, +u || 0));
+    const s = u * L, i = Math.min(N - 1, Math.floor(s / h)), f = (s - i * h) / h, f2 = f * f, f3 = f2 * f;
+    const h00 = 2 * f3 - 3 * f2 + 1, h10 = (f3 - 2 * f2 + f) * h, h01 = -2 * f3 + 3 * f2, h11 = (f3 - f2) * h;
+    // cubic Hermite between nodes: σ (σ' = cos e), χ (χ' closed form), C (C' = T)
+    const sg = h00 * P.SG[i] + h10 * Math.sin(P.TH[i]) + h01 * P.SG[i + 1] + h11 * Math.sin(P.TH[i + 1]);
+    const chi = h00 * P.CH[i] + h10 * chiD(i) + h01 * P.CH[i + 1] + h11 * chiD(i + 1);
+    const Ta = nodeT(i), Tb = nodeT(i + 1);
+    const C = [h00 * P.X[i] + h10 * Ta[0] + h01 * P.X[i + 1] + h11 * Tb[0], h00 * P.Y[i] + h10 * Ta[1] + h01 * P.Y[i + 1] + h11 * Tb[1], h00 * P.Z[i] + h10 * Ta[2] + h01 * P.Z[i + 1] + h11 * Tb[2]];
+    if (u <= 0) { C[0] = G.C0[0]; C[1] = G.C0[1]; C[2] = G.C0[2]; }
+    if (u >= 1) { C[0] = G.C1[0]; C[1] = G.C1[1]; C[2] = G.C1[2]; }
+    const th = s <= l0 ? 0 : s < Le ? prof.th((s - l0) / Lt) : Th, ke = s > l0 && s < Le ? prof.rate((s - l0) / Lt) / Lt : 0;
+    ws_planGg(u >= 1 ? 1 : Math.min(1, Math.max(0, sg / Sig)), pl, gg);
+    const ps = psi0 * (1 - gg[0]), dps = (-psi0 * gg[1]) / Sig;
+    const ce = th <= 0 ? 0 : Math.sin(th), se = th <= 0 ? -1 : -Math.cos(th), sp = Math.sin(ps), cp = Math.cos(ps);
+    const T = [ce * sp, se, ce * cp], Pv = [cp, 0, -sp], Ev = [-se * sp, ce, -se * cp];
+    const cc = Math.cos(chi), sc = Math.sin(chi);
+    const Wd = [cc * Pv[0] + sc * Ev[0], cc * Pv[1] + sc * Ev[1], cc * Pv[2] + sc * Ev[2]];
+    const Hd = ws_cross(T, Wd), kp = ce * ce * dps;
+    const K = [ke * Ev[0] + kp * Pv[0], ke * Ev[1] + kp * Pv[1], ke * Ev[2] + kp * Pv[2]];
+    return { C, T, Wd, Hd, a: sec.A.f(u), b: sec.B.f(u), n: 2, K, kappa: Math.hypot(ke, kp), s };
+  };
+  const wall = (u) => ws_wall(G, Math.min(1, Math.max(0, +u || 0)));
+  // monotone checks, 4001 samples
+  const dir = Math.sign(G.riEnd - G.r0);
+  const bad = (dv, eps) => (dir === 0 ? Math.abs(dv) > eps : dv * dir < -eps);
+  let mA = true, mB = true, mAr = true, pa = sec.A.f(0), pb = sec.B.f(0);
+  for (let k = 1; k <= 4000; k++) {
+    const u = k / 4000, a = sec.A.f(u), b = sec.B.f(u);
+    if (bad(a - pa, 1e-13)) mA = false;
+    if (bad(b - pb, 1e-13)) mB = false;
+    if (bad(a * b - pa * pb, 1e-16)) mAr = false;
+    pa = a; pb = b;
+  }
+  const m = ev.m, deg = (r) => (r * 180) / Math.PI;
+  const metrics = Object.assign({
+    areaIn: Math.PI * G.r0 * G.r0 * 1e6, areaOut: Math.PI * G.riEnd * G.riEnd * 1e6, // mm²
+    floorFalls: m.floorRise_mm <= G.rules.tol * 1000, monotoneA: mA, monotoneB: mB, monotoneArea: mAr, length_mm: L * 1000,
+  }, m);
+  const design = {
+    psi0Deg: deg(psi0), Sigma: Sig, leadIn: l0, Lt, Ls: P.Ls, r1: prof.r1, r2: prof.r2, beta: prof.beta, plan: Object.assign({}, pl), onset_mm: prof.r1 * Lt * 1000, easeOff_mm: prof.r2 * Lt * 1000,
+    minTurnR_mm: (1000 * Lt) / ws_peak(prof), chi0Deg: deg(P.chi0), chiEndDeg: deg(P.CH[N]),
+    aWindow: [sec.A.u0, sec.A.u1], bWindow: [sec.B.u0, sec.B.u1], section: sec.kind, tEnd: G.tEnd,
+    C0: G.C0.slice(), C1: G.C1.slice(), endResidual_m: Math.hypot(P.res[0], P.res[1], P.res[2]), searchPaths: ctx ? ctx.paths : 0, searchEvals: ctx ? ctx.evals : 0, v,
+  };
+  const n2 = (notes || []).slice();
+  n2.push(`axes: a = across (along Wd), b = in the plane of the down→forward bend (along Hd). Inlet: Wd horizontal, ${deg(P.chi0).toFixed(1)}° about T from the plan-across direction; outlet: Wd at ${deg(P.CH[N]).toFixed(1)}° about T from +x (towards the brick), Hd ≈ up`);
+  n2.push(`${l0 > 0 ? `straight down ${(l0 * 1000).toFixed(0)} mm, then ` : ''}turn: rate ramps up over ${design.onset_mm.toFixed(0)} mm, tightest R ${design.minTurnR_mm.toFixed(0)} mm, eases off over ${design.easeOff_mm.toFixed(0)} mm (turn ${(Lt * 1000).toFixed(0)} mm), then ${(P.Ls * 1000).toFixed(0)} mm straight at the 1° fall; plan: starts heading ${deg(psi0).toFixed(1)}° towards the brick, ${pl.x0 > 0 ? `held for ${(pl.x0 * Sig * 1000).toFixed(0)} mm of the ${(Sig * 1000).toFixed(0)} mm plan length, then a plan bend back to the run` : `plan curvature from the start over the ${(Sig * 1000).toFixed(0)} mm plan length, easing to 0 over the last ${(pl.p2 * 100).toFixed(0)} %`}`);
+  if (sec.kind === 'shrink') n2.push(`reduction: b shrinks over the first ${(sec.B.u1 * L * 1000).toFixed(0)} mm (turn rate scaled to it), then a over the remaining ${((1 - sec.A.u0) * L * 1000).toFixed(0)} mm`);
+  if (sec.kind === 'grow') n2.push(`enlargement: a grows over the whole length, b from ${(sec.B.u0 * L * 1000).toFixed(0)} mm (after the tightest part of the turn) to the end`);
+  return { ok: ev.feasible, why: ev.feasible ? '' : ev.why.join('; '), gap: G.gap, L, at, wall, metrics, design, notes: n2, route: G.route, Lz: G.Lz };
+}
+
+/* ---------------- public: smallest feasible gap (0.002 steps from 0.012, at most 0.060) ----------------
+   One full search at a mid gap gives the inside-clearance margin of the best design there; the margin moves
+   ≈ 1 mm per mm of gap, which predicts the threshold. Warm-started local searches then confirm it on the
+   2 mm grid (step down while feasible, up while not), each confirmed on the fine grid that whiteShoeModel builds;
+   the confirmed build is cached so whiteShoeModel does not repeat it. */
+function whiteShoeMinGap(route, Lz, base) {
+  base = base || {};
+  if (!ws_route(route)) return null;
+  const memo = ws_memo(), key = 'min|' + ws_key(base, route, Lz, 'auto');
+  if (memo.has(key)) return memo.get(key);
+  const gapAt = (k) => +(0.012 + 0.002 * k).toFixed(3), inside = ws_rules(base.rules).inside;
+  const tried = new Map();
+  let start = null;
+  const feas = (k, full) => {
+    if (tried.has(k)) return tried.get(k);
+    const gap = gapAt(k), G = ws_geom(Object.assign({}, base, { route, Lz }), gap);
+    const sr = ws_search(G, start && !full ? { N: 40, start } : { N: 40, starts: 1 });
+    let best = sr.best;
+    // a warm start that comes out infeasible is re-checked with the full grid search (it decides the answer)
+    if (start && !full && (!best || !best.ev.feasible)) { const f2 = ws_search(G, { N: 40 }).best; if (f2 && (!best || f2.score > best.score)) best = f2; }
+    let ok = false;
+    if (best) {
+      start = best.v;
+      // the coarse search keeps 0.15 mm of inside clearance in hand: within that, the fine check decides
+      if (best.ev.feasible || best.ev.viol < 0.0002) {
+        const pre = [];
+        if (Lz < 0.16 - 1e-9 || Lz > 0.40 + 1e-9) pre.push(`Lz = ${Lz} m is outside the designed range 0.16–0.40`);
+        const fin = ws_final(G, best, pre, sr.ctx);
+        if (fin.ok) { ok = true; memo.set(ws_key(base, route, Lz, gap), fin); }
+      }
+    }
+    const r = { ok, best };
+    tried.set(k, r);
+    return r;
+  };
+  const margin = (r) => (r.best ? r.best.ev.m.minInside_mm / 1000 - inside : -0.05);
+  const r6 = feas(6, true);
+  // predicted threshold: clearance margin / (≈ 1.0 mm per mm of gap), in 2 mm steps, rounded towards feasible
+  const m6 = margin(r6);
+  let k = m6 >= 0 ? 6 - Math.floor(m6 / 1.0 / 0.002) : 6 + Math.ceil(-m6 / 1.0 / 0.002);
+  if (!r6.ok && k <= 6) k = 7;
+  k = Math.max(0, Math.min(24, k));
+  let res = null;
+  if (feas(k).ok) {
+    while (k > 0 && feas(k - 1).ok) k--;
+    res = gapAt(k);
+  } else {
+    while (k < 24 && !feas(k + 1).ok) k++;
+    res = k < 24 ? gapAt(k + 1) : null;
+  }
+  memo.set(key, res);
+  return res;
+}
+
+/* =============================================================================================
+   THE BLACK SLOT TRANSITION: analytic geometry (pure function; no imports, no DOM, no THREE).
+   Units: metres, world axes (x across towards the brick, y up, z forward along the run).
+
+   slotTransitionModel(p) -> { ok, why, L, at(u), wall(u), ring(u, N, outer, phase), metrics, design, notes }
+
+   u is the ARC-LENGTH fraction of the flow line (s = u L). Internally the flow line is a graph over the
+   run, v = (z - zT)/Lb, so every quantity is closed form in v; at(u) maps u -> v by a cubic Hermite
+   table of the arc length (error ~1e-12) and evaluates the exact formulas there.
+
+   1. SECTIONS: a pure function of the two end sections, all on the one schedule S(v) = smootherstep(v):
+        a(v) = a0 (a1/a0)^S      b(v) = b0 (b1/b0)^S      1/n(v) = 1/n0 + (1/n1 - 1/n0) S
+      Geometric blending makes ln(a b) linear in S, so the area K(n) a b cannot bulge and come back
+      (a linear blend of a and b bulges, by 33 % for DN100). a, b, n are monotone by construction;
+      the area is C2 (flat ends) and monotone (checked).
+   2. FLOW LINE: lands exactly on C1 with tangent T1 for ANY design constants; C-infinity; curvature
+      zero at both ends:
+        x(v) = x0 + Dx P(xi(v; kx))
+        y(v) = y0 - fall Lb H(v) + Dy P(xi(v; ky))           z(v) = zT + Lb v
+      P = smootherstep; H(v) = v - 6v^3 + 8v^4 - 3v^5 carries the pipe's 1 deg fall and fades it to
+      level (H'(0) = 1; H(1) = H'(1) = H''(0) = H''(1) = 0); xi re-measures the run with the weight
+      1 + k S(v):   xi(v; k) = (v + k I(v)) / (1 + k/2),   I(v) = v^4 (v^2 - 3v + 5/2) = int_0^v S.
+      xi is monotone for k > -1. k < 0 moves an offset earlier, k > 0 later (the weight at the outlet
+      is 1 + k times the weight at the inlet). kx, ky are the only free constants: chosen at
+      construction to minimise the bend loss (Idelchik's smooth-bend coefficient integrated along the
+      line, each element weighted by its local dynamic pressure and by a separation-risk factor
+      1 + (Rt/(R/D))^8 that rises steeply below Rt = rdTarget = 1.25), subject to every hard constraint.
+      objective 'rd' instead maximises min R/D (kinked: may hop as Lb changes); p.kx / p.ky fix them.
+   3. FRAME: Wd = normalize([Tz, 0, -Tx]) (horizontal: the slot's long axis stays in the vertical plane
+      of the flow), Hd = cross(T, Wd); exactly [1,0,0] / cross(T0, Wd) at u = 0 and [1,0,0] / [0,1,0]
+      at u = 1. Its roll against a rotation-minimising frame is int psi' sin(theta) ds (a few degrees).
+   ============================================================================================= */
+
+function bs_sm5(x) { if (x <= 0) return 0; if (x >= 1) return 1; return x * x * x * (x * (6 * x - 15) + 10); }
+function bs_sm5d(x) { if (x <= 0 || x >= 1) return 0; const w = x * (1 - x); return 30 * w * w; }
+function bs_sm5dd(x) { if (x <= 0 || x >= 1) return 0; return 60 * x * (1 - x) * (1 - 2 * x); }
+function bs_gamma(z) { // Lanczos (g = 7)
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  if (z < 0.5) return Math.PI / (Math.sin(Math.PI * z) * bs_gamma(1 - z));
+  z -= 1; let x = c[0]; for (let i = 1; i < 9; i++) x += c[i] / (z + i);
+  const t = z + 7.5; return Math.sqrt(2 * Math.PI) * Math.pow(t, z + 0.5) * Math.exp(-t) * x;
+}
+// area of |x/a|^n + |y/b|^n <= 1 is bs_seK(n) a b  (pi at n = 2, 3.9429 at n = 10)
+function bs_seK(n) { const g = bs_gamma(1 + 1 / n); return (4 * g * g) / bs_gamma(1 + 2 / n); }
+// support function of the superellipse (semi-axes A, B, exponent n, m = n/(n-1)) in the in-plane direction (p, q):
+// max over the section of (p X + q Y) = ((A|p|)^m + (B|q|)^m)^(1/m)  (Hoelder; exact for every n > 1)
+function bs_support(A, B, m, p, q) {
+  const s = Math.pow(A * Math.abs(p), m) + Math.pow(B * Math.abs(q), m);
+  return s > 0 ? Math.pow(s, 1 / m) : 0;
+}
+// perimeter of the superellipse (for the hydraulic diameter), 24 chords per quadrant (~0.1 %)
+function bs_perimeter(a, b, n) {
+  let P = 0, px = a, py = 0;
+  for (let k = 1; k <= 24; k++) {
+    const f = (k / 24) * (Math.PI / 2), x = a * Math.pow(Math.cos(f), 2 / n), y = b * Math.pow(Math.sin(f), 2 / n);
+    P += Math.hypot(x - px, y - py); px = x; py = y;
+  }
+  return 4 * P;
+}
+function bs_routeSpec(route) {
+  if (route === 'pvc') return { r: 0.080, r0: 0.0768, socket: true, gap: 0.024, label: 'DN150 PVC' };
+  if (route === 'pvc100') return { r: 0.055, r0: 0.0518, socket: true, gap: 0.034, label: 'DN100 PVC' };
+  if (route === 'flex') return { r: 0.100, r0: 0.0715, socket: false, gap: 0.012, label: '150 flex on a spigot' };
+  return null;
+}
+// Idelchik's R/D factor for a smooth bend (his B1 / 0.21): (R/D)^-0.5 above R/D = 1, (R/D)^-2.5 below
+function bs_bendB(rd) { return rd >= 1 ? 1 / Math.sqrt(rd) : Math.pow(rd, -2.5); }
+
+function slotTransitionModel(p) {
+  const notes = [];
+  const W = p.W ?? 1.608, H = p.H ?? 2.665, zv = p.zv ?? 0.42, zT = p.zT ?? 2.804, Lb = p.Lb ?? 0.274;
+  const fall = p.fall ?? Math.tan(Math.PI / 180), route = p.route || 'pvc', slot = p.slot || {};
+  const RS = bs_routeSpec(route);
+  const fail = (why) => ({ ok: false, why, L: 0, at: null, wall: null, ring: null, metrics: null, design: null, notes: [why] });
+  if (!RS) return fail(`unknown route '${route}' (use 'pvc', 'pvc100' or 'flex')`);
+  if (!(Lb > 0.05)) return fail(`Lb = ${Lb} is too short to model`);
+  const gap = p.gap ?? RS.gap;
+  const xc1 = slot.xc ?? 1.571, yc1 = slot.yc ?? 2.473, a1 = slot.a ?? 0.0215, b1 = slot.b ?? 0.1165, n1 = slot.n ?? 10;
+  const r = RS.r, a0 = RS.r0, b0 = RS.r0, n0 = 2;
+  const t = p.t ?? 0.003, tStart = RS.socket ? (r + 0.0003) + 0.003 - RS.r0 : 0.003;
+  const xr = W - r - 0.013, yT = H - gap - r - (zT - zv) * fall, zF0 = zT + Lb;
+  const zMax = p.zMax ?? 3.078, brickLim = W - 0.002, ceilLim = H - 0.002, insideMin = 0.004;
+  const objective = p.objective === 'rd' ? 'rd' : 'loss', rdTarget = p.rdTarget ?? 1.25;
+  if (Lb < 0.18 - 1e-9 || Lb > 0.40 + 1e-9) notes.push(`Lb = ${Lb} is outside the allowed 0.18-0.40`);
+  if (gap < 0.012 - 1e-9 || gap > 0.060 + 1e-9) notes.push(`gap = ${gap} is outside the allowed 0.012-0.060`);
+  const Dx = xc1 - xr, Dy = yc1 - yT;
+  const C0 = [xr, yT, zT], C1 = [xc1, yc1, zF0];
+  const nT0 = Math.hypot(fall, 1), T0 = [0, -fall / nT0, 1 / nT0], T1 = [0, 0, 1];
+  const Wd0 = [1, 0, 0], Hd0 = [0, T0[2], -T0[1]], Wd1 = [1, 0, 0], Hd1 = [0, 1, 0];   // Hd0 = cross(T0, Wd0)
+  const A0 = bs_seK(n0) * a0 * b0, A1 = bs_seK(n1) * a1 * b1;
+  const la = Math.log(a1 / a0), lb = Math.log(b1 / b0), in0 = 1 / n0, din = 1 / n1 - 1 / n0;
+
+  // ---- sections: a, b, n on the schedule S(v) ----
+  const shapeAt = (v) => {
+    const S = bs_sm5(v), S1 = bs_sm5d(v), n = 1 / (in0 + din * S);
+    return { S, S1, a: a0 * Math.exp(la * S), b: b0 * Math.exp(lb * S), n, m: n / (n - 1) };
+  };
+  const wallAt = (u) => t + (tStart - t) * (1 - bs_sm5(u / 0.2));
+  // depth-weighted run coordinate xi(v; k) and its first two derivatives
+  const xiAt = (v, k, S, S1, out) => {
+    const Z = 1 + 0.5 * k, I = v * v * v * v * (v * v - 3 * v + 2.5);
+    out[0] = (v + k * I) / Z; out[1] = (1 + k * S) / Z; out[2] = (k * S1) / Z;
+  };
+  // the flow line at v for design constants (kx, ky): position and v-derivatives, written into o
+  const XI = [0, 0, 0], YI = [0, 0, 0];
+  const pathAt = (v, kx, ky, S, S1, o) => {
+    xiAt(v, kx, S, S1, XI); xiAt(v, ky, S, S1, YI);
+    const px = bs_sm5(XI[0]), px1 = bs_sm5d(XI[0]), px2 = bs_sm5dd(XI[0]);
+    const py = bs_sm5(YI[0]), py1 = bs_sm5d(YI[0]), py2 = bs_sm5dd(YI[0]);
+    const v2 = v * v, v3 = v2 * v;
+    const Hh = v - 6 * v3 + 8 * v3 * v - 3 * v3 * v2, H1 = 1 - 18 * v2 + 32 * v3 - 15 * v3 * v, H2 = -36 * v + 96 * v2 - 60 * v3;
+    o.x = xr + Dx * px; o.y = yT - fall * Lb * Hh + Dy * py; o.z = zT + Lb * v;
+    o.xv = Dx * px1 * XI[1]; o.yv = -fall * Lb * H1 + Dy * py1 * YI[1];
+    o.xvv = Dx * (px2 * XI[1] * XI[1] + px1 * XI[2]); o.yvv = -fall * Lb * H2 + Dy * (py2 * YI[1] * YI[1] + py1 * YI[2]);
+  };
+  // tangent, curvature vector and the horizontal section frame (scalars, no allocation)
+  const frameOf = (o, f) => {
+    const s2 = o.xv * o.xv + o.yv * o.yv + Lb * Lb, sp = Math.sqrt(s2), Tx = o.xv / sp, Ty = o.yv / sp, Tz = Lb / sp;
+    const dd = (o.xvv * Tx + o.yvv * Ty) / s2;
+    const Kx = o.xvv / s2 - dd * Tx, Ky = o.yvv / s2 - dd * Ty, Kz = -dd * Tz;
+    const hw = Math.sqrt(Tz * Tz + Tx * Tx), Wx = Tz / hw, Wz = -Tx / hw;  // Wd = [Wx, 0, Wz]
+    const Hx = Ty * Wz, Hy = Tz * Wx - Tx * Wz, Hz = -Ty * Wx;           // Hd = T x Wd
+    f.sp = sp; f.Tx = Tx; f.Ty = Ty; f.Tz = Tz; f.Kx = Kx; f.Ky = Ky; f.Kz = Kz; f.Wx = Wx; f.Wz = Wz; f.Hx = Hx; f.Hy = Hy; f.Hz = Hz;
+    f.kw = Kx * Wx + Kz * Wz; f.kh = Kx * Hx + Ky * Hy + Kz * Hz;
+  };
+
+  // ---- design: trial evaluation of (kx, ky) on MO stations (32 for the coarse search, 64 for the fine one) ----
+  // (the trial stations use v for the wall schedule's u; the two differ by < 1 % of the run and the final checks use u)
+  const stations = (M) => { const st = []; for (let i = 0; i <= M; i++) { const v = i / M, s = shapeAt(v); s.v = v; s.A = bs_seK(s.n) * s.a * s.b; s.q = (A1 / s.A) * (A1 / s.A); s.tw = wallAt(v); st.push(s); } return st; };
+  const STc = stations(32), STf = stations(64);
+  let ST = STc, MO = 32;
+  const O = {}, F = {};
+  const marg = { inside: 0.0002, brick: 0.0001, ceil: 0.0001, z: 0, floor: 0 };
+  const evalDesign = (kx, ky) => {
+    let viol = 0, zeta = 0, minRD = Infinity, prevFloor = Infinity;
+    for (let i = 0; i <= MO; i++) {
+      const s = ST[i];
+      pathAt(s.v, kx, ky, s.S, s.S1, O); frameOf(O, F);
+      const ao = s.a + s.tw, bo = s.b + s.tw, ka = Math.sqrt(F.kw * F.kw + F.kh * F.kh);
+      // clearances are screened with the L1 bound (the m-norm never exceeds it) before the exact support
+      if (ka > 1e-9) {
+        const rd = 1 / (2 * bs_support(s.a, s.b, s.m, F.kw, F.kh));
+        if (rd < minRD) minRD = rd;
+        const need = insideMin + marg.inside;
+        if ((1 - (ao * Math.abs(F.kw) + bo * Math.abs(F.kh))) / ka < need) {
+          const inside = (1 - bs_support(ao, bo, s.m, F.kw, F.kh)) / ka;
+          if (inside < need) viol += need - inside;
+        }
+        // Idelchik smooth-bend loss with the separation-risk factor 1 + (Rt/(R/D))^8 (steep below Rt = rdTarget)
+        zeta += 0.9 * 0.21 * ka * bs_bendB(rd) * (1 + Math.pow(rdTarget / rd, 8)) * s.q * (Lb * F.sp / MO) * ((i === 0 || i === MO) ? 0.5 : 1);
+      }
+      const xl = brickLim - marg.brick;
+      if (O.x + ao * Math.abs(F.Wx) + bo * Math.abs(F.Hx) > xl) { const xm = O.x + bs_support(ao, bo, s.m, F.Wx, F.Hx); if (xm > xl) viol += xm - xl; }
+      const yt = O.y + bo * Math.abs(F.Hy), yl = ceilLim - marg.ceil;
+      if (yt > yl) viol += yt - yl;
+      const zl = zF0 - marg.z;
+      if (i < MO && O.z + ao * Math.abs(F.Wz) + bo * Math.abs(F.Hz) > zl) { const zm = O.z + bs_support(ao, bo, s.m, F.Wz, F.Hz); if (zm > zl) viol += zm - zl; }
+      const fl = O.y - s.b * Math.abs(F.Hy);
+      if (fl > prevFloor - marg.floor * (1 - s.v)) viol += fl - prevFloor + marg.floor * (1 - s.v);
+      prevFloor = fl;
+    }
+    let J;
+    if (viol > 0) J = 100 + 1000 * viol;
+    else if (objective === 'rd') J = -minRD + 0.01 * zeta;
+    else J = zeta + 1e-4 * (kx * kx + ky * ky);   // tiny tie-break: deterministic when an offset vanishes
+    return { J, viol, zeta, minRD };
+  };
+  const KMIN = -0.75, KMAX = 3.0;
+  let evals = 0;
+  // pattern search along the axes and diagonals
+  // the line is far more sensitive to the vertical timing than to the lateral one: ky moves are a quarter of kx moves
+  const DIRS = [[1, 0], [-1, 0], [0, 0.25], [0, -0.25], [1, 0.25], [-1, -0.25], [1, -0.25], [-1, 0.25]];
+  const refine = (start, step0, stepMin) => {
+    let best = start;
+    for (let step = step0; step > stepMin; step *= 0.5) {
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const [dx, dy] of DIRS) {
+          const nx = Math.min(KMAX, Math.max(KMIN, best.kx + dx * step)), ny = Math.min(KMAX, Math.max(KMIN, best.ky + dy * step));
+          if (nx === best.kx && ny === best.ky) continue;
+          const e = evalDesign(nx, ny); evals++;
+          if (e.J < best.J - 1e-12) { best = { ...e, kx: nx, ky: ny }; moved = true; }
+        }
+      }
+    }
+    return best;
+  };
+
+  // ---- a complete model for (kx, ky): arc-length table, public functions, metrics on 400 stations ----
+  const build = (kx, ky) => {
+    const NA = 128, sv = new Float64Array(NA + 1), dsv = new Float64Array(NA + 1), o = {};
+    const speed = (v) => { const s = shapeAt(v); pathAt(v, kx, ky, s.S, s.S1, o); return Math.sqrt(o.xv * o.xv + o.yv * o.yv + Lb * Lb); };
+    dsv[0] = speed(0);
+    for (let i = 1; i <= NA; i++) { // Simpson per cell
+      const v0 = (i - 1) / NA, v1 = i / NA, fm = speed((v0 + v1) / 2), f1 = speed(v1);
+      sv[i] = sv[i - 1] + ((v1 - v0) / 6) * (dsv[i - 1] + 4 * fm + f1); dsv[i] = f1;
+    }
+    const L = sv[NA];
+    const vOfU = (u) => { // cubic Hermite of v(s) with the exact dv/ds at the nodes
+      if (u <= 0) return 0; if (u >= 1) return 1;
+      const s = u * L; let lo = 0, hi = NA;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (sv[mid] <= s) lo = mid; else hi = mid; }
+      const h = sv[hi] - sv[lo], x = (s - sv[lo]) / h, x2 = x * x, x3 = x2 * x;
+      const m0 = (h / dsv[lo]) * NA, m1 = (h / dsv[hi]) * NA;
+      return (lo + (x3 - 2 * x2 + x) * m0 + (-2 * x3 + 3 * x2) + (x3 - x2) * m1) / NA;
+    };
+    const uOfV = (v) => {
+      if (v <= 0) return 0; if (v >= 1) return 1;
+      const fi = v * NA, i = Math.min(NA - 1, Math.floor(fi)), x = fi - i, x2 = x * x, x3 = x2 * x, h = 1 / NA;
+      return ((2 * x3 - 3 * x2 + 1) * sv[i] + (x3 - 2 * x2 + x) * h * dsv[i] + (-2 * x3 + 3 * x2) * sv[i + 1] + (x3 - x2) * h * dsv[i + 1]) / L;
+    };
+    const atV = (v) => {
+      if (v <= 0) return { C: C0.slice(), T: T0.slice(), Wd: Wd0.slice(), Hd: Hd0.slice(), a: a0, b: b0, n: n0, K: [0, 0, 0], v: 0, m: n0 / (n0 - 1) };
+      if (v >= 1) return { C: C1.slice(), T: T1.slice(), Wd: Wd1.slice(), Hd: Hd1.slice(), a: a1, b: b1, n: n1, K: [0, 0, 0], v: 1, m: n1 / (n1 - 1) };
+      const s = shapeAt(v), q = {}, f = {};
+      pathAt(v, kx, ky, s.S, s.S1, q); frameOf(q, f);
+      return { C: [q.x, q.y, q.z], T: [f.Tx, f.Ty, f.Tz], Wd: [f.Wx, 0, f.Wz], Hd: [f.Hx, f.Hy, f.Hz], a: s.a, b: s.b, n: s.n, K: [f.Kx, f.Ky, f.Kz], v, m: s.m };
+    };
+    const at = (u) => { const uc = Math.min(1, Math.max(0, u)), q = atV(vOfU(uc)); q.u = uc; q.s = uc * L; return q; };
+    const wall = (u) => wallAt(Math.min(1, Math.max(0, u)));
+    // N points of a section at phi_k = phase + 2 pi k / N; outer = grown by wall(u) on both semi-axes
+    const ring = (u, N, outer, phase = 0) => {
+      const q = at(u), g = outer ? wall(u) : 0, A = q.a + g, B = q.b + g, e = 2 / q.n, pts = [];
+      for (let k = 0; k < N; k++) {
+        const ph = phase + (2 * Math.PI * k) / N, c = Math.cos(ph), s = Math.sin(ph);
+        const X = A * Math.sign(c) * Math.pow(Math.abs(c), e), Y = B * Math.sign(s) * Math.pow(Math.abs(s), e);
+        pts.push([q.C[0] + q.Wd[0] * X + q.Hd[0] * Y, q.C[1] + q.Wd[1] * X + q.Hd[1] * Y, q.C[2] + q.Wd[2] * X + q.Hd[2] * Y]);
+      }
+      return pts;
+    };
+    // metrics, 400 stations uniform in u
+    const NM = 400, deg = 180 / Math.PI, ds = L / NM, sgnA = Math.sign(A1 - A0), rows = [];
+    let minInside = Infinity, minRD = Infinity, uMinRD = 0, maxXo = -Infinity, maxTop = -Infinity, maxZo = -Infinity;
+    let floorRise = 0, monoA = true, monoB = true, monoN = true, monoArea = true;
+    const wTop = [], wBrick = [], wRoom = [], wFloor = [];   // inner walls in world space, for the excursion report
+    let zeta = 0, zf = 0, turn = 0, roll = 0, maxRoll = 0, maxTwist = 0, maxCone = -Infinity, minCone = Infinity, maxWallA = 0, maxWallB = 0, maxAspRate = 0, prev = null;
+    for (let i = 0; i <= NM; i++) {
+      const u = i / NM, q = at(u), tw = wall(u), ao = q.a + tw, bo = q.b + tw, A = bs_seK(q.n) * q.a * q.b, wEnd = (i === 0 || i === NM) ? 0.5 : 1;
+      const kw = q.K[0] * q.Wd[0] + q.K[1] * q.Wd[1] + q.K[2] * q.Wd[2], kh = q.K[0] * q.Hd[0] + q.K[1] * q.Hd[1] + q.K[2] * q.Hd[2], ka = Math.hypot(kw, kh);
+      let rd = Infinity;
+      if (ka > 1e-9) {
+        rd = 1 / (2 * bs_support(q.a, q.b, q.m, kw, kh));
+        minInside = Math.min(minInside, (1 - bs_support(ao, bo, q.m, kw, kh)) / ka);
+        zeta += 0.9 * 0.21 * ka * bs_bendB(rd) * (A1 / A) ** 2 * ds * wEnd; turn += ka * ds * wEnd;
+      }
+      if (i % 4 === 0) zf += 0.02 * (bs_perimeter(q.a, q.b, q.n) / (4 * A)) * (A1 / A) ** 2 * 4 * ds * wEnd;
+      if (rd < minRD) { minRD = rd; uMinRD = u; }
+      const xo = q.C[0] + bs_support(ao, bo, q.m, q.Wd[0], q.Hd[0]), top = q.C[1] + bs_support(ao, bo, q.m, q.Wd[1], q.Hd[1]);
+      const zo = q.C[2] + bs_support(ao, bo, q.m, q.Wd[2], q.Hd[2]), floor = q.C[1] - bs_support(q.a, q.b, q.m, q.Wd[1], q.Hd[1]);
+      maxXo = Math.max(maxXo, xo); maxTop = Math.max(maxTop, top); maxZo = Math.max(maxZo, zo);
+      const hx = bs_support(q.a, q.b, q.m, q.Wd[0], q.Hd[0]);
+      wTop.push(q.C[1] + bs_support(q.a, q.b, q.m, q.Wd[1], q.Hd[1])); wFloor.push(floor); wBrick.push(q.C[0] + hx); wRoom.push(q.C[0] - hx);
+      if (prev) {
+        if (floor > prev.floor + 1e-9) floorRise = Math.max(floorRise, floor - prev.floor);
+        if ((q.a - prev.a) * Math.sign(a1 - a0) < -1e-12) monoA = false;
+        if ((q.b - prev.b) * Math.sign(b1 - b0) < -1e-12) monoB = false;
+        if ((q.n - prev.n) * Math.sign(n1 - n0) < -1e-12) monoN = false;
+        if ((A - prev.A) * sgnA < -1e-12 * A) monoArea = false;
+        // roll of the frame about T between stations, relative to parallel transport
+        const dphi = Math.asin(Math.max(-1, Math.min(1, q.Wd[0] * prev.Hd[0] + q.Wd[1] * prev.Hd[1] + q.Wd[2] * prev.Hd[2])));
+        roll += dphi; maxRoll = Math.max(maxRoll, Math.abs(roll)); maxTwist = Math.max(maxTwist, Math.abs(dphi) / ds);
+        const dre = (Math.sqrt(A / Math.PI) - Math.sqrt(prev.A / Math.PI)) / ds;   // equivalent-cone half-angle
+        maxCone = Math.max(maxCone, Math.atan(dre) * deg); minCone = Math.min(minCone, Math.atan(dre) * deg);
+        maxWallA = Math.max(maxWallA, Math.abs(Math.atan((q.a - prev.a) / ds)) * deg);
+        maxWallB = Math.max(maxWallB, Math.abs(Math.atan((q.b - prev.b) / ds)) * deg);
+        maxAspRate = Math.max(maxAspRate, Math.abs(Math.log((q.b / q.a) / (prev.b / prev.a))) / ds);
+      }
+      if (i % 20 === 0) rows.push({ u, s_mm: +(u * L * 1000).toFixed(0), a_mm: +(q.a * 1000).toFixed(1), b_mm: +(q.b * 1000).toFixed(1), n: +q.n.toFixed(2), area_mm2: +(A * 1e6).toFixed(0),
+        R_mm: ka > 1e-9 ? +(1000 / ka).toFixed(0) : Infinity, RoverD: +rd.toFixed(2), bendDirDeg: ka > 1e-9 ? +(Math.atan2(kh, kw) * deg).toFixed(0) : null,
+        headingDeg: +(Math.atan2(q.T[0], q.T[2]) * deg).toFixed(1), pitchDeg: +(Math.asin(q.T[1]) * deg).toFixed(1), floor_mm: +(floor * 1000).toFixed(1), brickGap_mm: +((brickLim - xo) * 1000).toFixed(1) });
+      prev = { a: q.a, b: q.b, n: q.n, A, floor, Hd: q.Hd };
+    }
+    // how far each inner wall strays outside the range spanned by its two ends (0 = monotone in world space)
+    const excursion = (w) => { const lo = Math.min(w[0], w[w.length - 1]), hi = Math.max(w[0], w[w.length - 1]); let e = 0; for (const x of w) e = Math.max(e, lo - x, x - hi); return e * 1000; };
+    const metrics = {
+      areaIn: A0 * 1e6, areaOut: A1 * 1e6, minInside_mm: minInside * 1000, minRoverD: minRD, uMinRoverD: uMinRD,
+      floorFalls: floorRise === 0, monotoneA: monoA, monotoneB: monoB, monotoneN: monoN, monotoneArea: monoArea,
+      maxXOverBrick_mm: (maxXo - brickLim) * 1000, maxTopAboveLimit_mm: (maxTop - ceilLim) * 1000, maxZBeyondOutlet_mm: (maxZo - zF0) * 1000,
+      length_mm: L * 1000, offsetX_mm: Dx * 1000, offsetY_mm: Dy * 1000, floorDrop_mm: ((yT - b0 * Hd0[1]) - (yc1 - b1)) * 1000,
+      bendLoss: zeta, frictionLoss: zf, turnDeg: turn * deg, maxRollDeg: maxRoll * deg, maxTwistDegPerM: maxTwist * deg,
+      maxConeHalfAngleDeg: maxCone, minConeHalfAngleDeg: minCone, maxWallAngleA_deg: maxWallA, maxWallAngleB_deg: maxWallB, maxAspectRatePerM: maxAspRate,
+      wallExcursion_mm: { top: excursion(wTop), brickSide: excursion(wBrick), roomSide: excursion(wRoom), floor: excursion(wFloor) },
+    };
+    const fails = {
+      inside: minInside < insideMin ? insideMin - minInside : 0, brick: Math.max(0, maxXo - brickLim), ceil: Math.max(0, maxTop - ceilLim),
+      z: maxZo > zF0 + 1e-12 ? maxZo - zF0 : 0, floor: floorRise,
+    };
+    return { L, at, wall, ring, vOfU, uOfV, metrics, rows, fails, kx, ky };
+  };
+
+  // ---- choose (kx, ky), then make sure the full-resolution checks agree with the trial stations ----
+  let Mb;
+  if (p.kx !== undefined && p.ky !== undefined) Mb = build(p.kx, p.ky);
+  else {
+    const gridX = [-0.6, -0.3, 0, 0.4, 1.0, 2.0], gridY = [-0.6, -0.45, -0.3, -0.15, 0, 0.4];
+    let best = null;
+    for (const gx of gridX) for (const gy of gridY) { const e = evalDesign(gx, gy); evals++; if (!best || e.J < best.J) best = { ...e, kx: gx, ky: gy }; }
+    best = refine(best, 0.16, 0.015);                                       // coarse: 32 stations
+    ST = STf; MO = 64;
+    best = refine({ ...evalDesign(best.kx, best.ky), kx: best.kx, ky: best.ky }, 0.02, 0.004); evals++;   // fine: 64 stations
+    Mb = build(best.kx, best.ky);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const fl = Mb.fails;
+      if (!(fl.inside || fl.brick || fl.ceil || fl.z || fl.floor) || best.viol > 0) break;
+      // the trial stations missed a peak between them: widen that margin by what they missed and search again
+      if (fl.inside) marg.inside += 1.5 * fl.inside + 0.0002;
+      if (fl.brick) marg.brick += 1.5 * fl.brick + 0.0001;
+      if (fl.ceil) marg.ceil += 1.5 * fl.ceil + 0.0001;
+      if (fl.z) marg.z += 1.5 * fl.z + 0.00005;
+      if (fl.floor) marg.floor += 3 * fl.floor * 64;
+      const e = evalDesign(best.kx, best.ky); evals++;
+      best = refine({ ...e, kx: best.kx, ky: best.ky }, 0.02, 0.004);
+      Mb = build(best.kx, best.ky);
+    }
+  }
+  const { L, at, wall, ring, vOfU, uOfV, metrics, rows, fails, kx, ky } = Mb;
+
+  // ---- verdict ----
+  const why = [];
+  if (zF0 > zMax + 1e-9) why.push(`outlet plane zF0 = ${zF0.toFixed(4)} is beyond ${zMax} (the flange would reach the steel post at z = 3.094): use zT = ${(zMax - Lb).toFixed(3)} for Lb = ${Lb}`);
+  if (fails.inside) why.push(`inside of a bend only ${metrics.minInside_mm.toFixed(1)} mm (need 4): Lb = ${Lb} is too short for this drop`);
+  if (fails.brick) why.push(`outer wall ${(fails.brick * 1000).toFixed(1)} mm past the brick limit`);
+  if (fails.ceil) why.push(`outer wall ${(fails.ceil * 1000).toFixed(1)} mm above the ceiling limit`);
+  if (fails.z) why.push(`body reaches ${(fails.z * 1000).toFixed(2)} mm beyond the outlet plane`);
+  if (fails.floor) why.push(`floor rises by ${(fails.floor * 1000).toFixed(2)} mm somewhere (condensate would pool)`);
+  if (!(metrics.monotoneA && metrics.monotoneB && metrics.monotoneN && metrics.monotoneArea)) why.push('section schedule not monotone');
+  const ok = why.length === 0;
+
+  // ---- what the slot costs: areas, velocities, the spigot wall ----
+  // the given slot section is a spigot with 3 mm walls inside a (2a1 + 6) x (2b1 + 6) outline (49 x 239 = the 50 x 240
+  // sleeve less 1 mm fitting clearance); thinner walls leave more of that outline open
+  const slotArea = (wt) => bs_seK(n1) * (a1 + 0.003 - wt) * (b1 + 0.003 - wt);
+  metrics.spigotWall = [0.003, 0.002, 0.0015, 0.001, 0].map((w) => ({ wall_mm: w * 1000, area_mm2: +(slotArea(w) * 1e6).toFixed(0), exitDynamicPressure: +((A1 / slotArea(w)) ** 2).toFixed(3) }));
+  metrics.DhIn_mm = (4000 * A0) / bs_perimeter(a0, b0, n0); metrics.DhOut_mm = (4000 * A1) / bs_perimeter(a1, b1, n1);
+  metrics.velocityRatioSlotToPipe = A0 / A1;
+  if (A1 < A0) notes.push(`the slot (${(A1 * 1e6).toFixed(0)} mm2) is the bottleneck: ${(A0 / A1).toFixed(2)}x the pipe's velocity, ${((A0 / A1) ** 2).toFixed(2)}x its dynamic pressure; the exit loss (1 slot dynamic pressure, more with the cowl) outweighs everything inside this part (bend ${metrics.bendLoss.toFixed(3)}, friction ${metrics.frictionLoss.toFixed(3)})`);
+  else notes.push(`the DN100 bore (${(A0 * 1e6).toFixed(0)} mm2) is the bottleneck, not the slot (${(A1 * 1e6).toFixed(0)} mm2): this part is a mild diffuser (equivalent half-angle <= ${metrics.maxConeHalfAngleDeg.toFixed(1)} deg)`);
+  notes.push(`3 mm spigot walls leave ${(A1 * 1e6).toFixed(0)} mm2 of the ${(slotArea(0) * 1e6).toFixed(0)} mm2 inside the ${((a1 + 0.003) * 2000).toFixed(0)} x ${((b1 + 0.003) * 2000).toFixed(0)} spigot outline: 2 mm walls give ${(slotArea(0.002) * 1e6).toFixed(0)} mm2 (exit dynamic pressure x${((A1 / slotArea(0.002)) ** 2).toFixed(2)}), 1.5 mm ${(slotArea(0.0015) * 1e6).toFixed(0)} mm2 (x${((A1 / slotArea(0.0015)) ** 2).toFixed(2)})`);
+  notes.push(`design constants kx = ${kx.toFixed(3)}, ky = ${ky.toFixed(3)} (objective '${objective}'${objective === 'loss' ? `, R/D target ${rdTarget}` : ''}${evals ? `; ${evals} trial paths` : '; fixed by the caller'})`);
+  if (ok && metrics.minRoverD < 1) notes.push(`Lb = ${Lb} is short for this offset: min R/D only ${metrics.minRoverD.toFixed(2)} (bends tighter than their own depth)`);
+
+  return { ok, why: ok ? '' : why.join('; '), L, at, wall, ring, vOfU, uOfV, metrics, rows,
+    design: { kx, ky, objective, rdTarget, evals, Dx, Dy, C0, C1, T0, T1, zF0, xr, yT, tStart, route, gap, Lb }, notes };
+}
+
+
 let exhaustPath = null, exhaustPrints = null;
 function exhaustOn() { return (cfg.exhaust?.route || 'none') !== 'none' && cfg.shutter.mount === 'face'; }
 // outer box of the exhaust sleeve in leg 2 (world, metres)
@@ -8089,6 +9076,7 @@ function loftRoundToRect(ca, r, cb, w, h, mat, n = 64, m = 24) {
   return mm;
 }
 function buildExhaust() {
+  const tB0 = performance.now();
   clearGroup(G.exhaust);
   exhaustPath = null; exhaustPrints = null;
   const L = layout;
@@ -8107,13 +9095,24 @@ function buildExhaust() {
   const rIn = pvc ? r + 0.0003 : 0.0715;     // socket bore round the PVC, or the spigot bore for the flex
   const riPipe = pvc ? r - 0.0032 : 0.0715;  // DWV PVC bore (3.2 mm wall assumed)
   const pmode = pvc ? 'socket' : 'spigot';
-  // the white shoe stays round all the way (its diameter only ever moves one way, from the duct's to the pipe's).
+  // fallback when the agents/white model is absent: a round sweep (its diameter only ever moves one way).
   // A round section needs room to turn under the ceiling: start with the pipe top 12 mm under the ceiling and lower
   // the run 2 mm at a time until the turn keeps a 4 mm inside radius
-  const mkShoe = (yA) => shoeSolid({ H, xv, zv, xe: xr, ye: yA - Math.max(0, zE - zv) * EXH.fall, zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05, round: true });
+  const mkShoe = (yA, model) => shoeSolid({ H, xv, zv, xe: xr, ye: yA - Math.max(0, zE - zv) * EXH.fall, zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05, round: true, model });
   const yA0 = H - 0.008 - r - 0.004;
+  const gapAuto = cfg.exhaust.gap === 'auto' || cfg.exhaust.gap == null;
+  // the white piece: the analytic model from agents/white (it also finds the smallest gap that keeps a 4 mm inside
+  // radius); falls back to the built-in round sweep if the model is missing or finds no centre line
+  let wsModel = null;
+  if (typeof whiteShoeModel === 'function') {
+    try {
+      wsModel = whiteShoeModel({ W, H, xv, zv, route: cfg.exhaust.route, Lz: zE - zv, gap: gapAuto ? 'auto' : cfg.exhaust.gap / 1000, fall: EXH.fall });
+      if (!wsModel || typeof wsModel.at !== 'function' || !(wsModel.gap > 0)) wsModel = null;
+    } catch (e) { console.warn('white shoe model failed', e); wsModel = null; }
+  }
   let yA, shoeB;
-  if (cfg.exhaust.gap === 'auto' || cfg.exhaust.gap == null) {
+  if (wsModel) { yA = H - wsModel.gap - r; shoeB = mkShoe(yA, wsModel); }
+  else if (gapAuto) {
     yA = yA0; shoeB = mkShoe(yA);
     for (let k = 0; k < 40 && !shoeB.flow.summary.hardOK; k++) { yA -= 0.002; shoeB = mkShoe(yA); }
   } else { yA = H - cfg.exhaust.gap / 1000 - r; shoeB = mkShoe(yA); }
@@ -8126,7 +9125,7 @@ function buildExhaust() {
     shoe.userData.role = 'printW';
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
     const fs = shoeB.flow.summary;
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step. The section is round all the way, its diameter only ever moving one way. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step. The section ${fs.maxAspect < 1.01 ? 'is round all the way' : `stays an ellipse no more than ${fs.maxAspect.toFixed(2)}:1`}, and each of its axes only ever moves one way (no squash-and-recover). It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Outputs`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
@@ -8139,7 +9138,7 @@ function buildExhaust() {
   for (const c of shoeB.flow.centre) path.push(V(...c));
   if (pvc) {
     const seg = cylBetween(r, V(xr, yAt(zE), zE), V(xr, yAt(zT), zT), MAT.pvc, 48);
-    tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick with its top ${pipeGap} mm under the ceiling (as high as a round turn in the white shoe allows), falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
+    tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick with its top ${pipeGap} mm under the ceiling (${cfg.exhaust.gap === 'auto' ? "as high as the white shoe's turn allows" : 'set in the Vent tab'}), falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
     grp.add(seg);
     path.push(V(xr, yAt(zE), zE), V(xr, yAt(zT), zT));
     for (let z = zE; z < zT; z += 0.05) path.push(V(xr, yAt(z), z));
@@ -8164,12 +9163,21 @@ function buildExhaust() {
     grp.add(ring);
   }
   // PRINT 2 (black): round to the 50 × 240 slot, a flange that stops on the sleeve end, a spigot into the sleeve
-  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05 });
+  // the black piece: the analytic model from agents/black (falls back to the built-in sweep if it is missing or infeasible)
+  let trModel = null;
+  if (typeof slotTransitionModel === 'function') {
+    try {
+      trModel = slotTransitionModel({ W, H, zv, zT, route: cfg.exhaust.route, Lb: (S.z0 - 0.006) - zT, gap: H - (yA + r), fall: EXH.fall,
+        slot: { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - 0.003, b: (EXH.slotH - 0.001) / 2 - 0.003, n: 10 } });
+      if (!trModel.ok) trModel = null;
+    } catch (e) { console.warn('slot transition model failed', e); trModel = null; }
+  }
+  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, model: trModel });
   {
     const m = printMesh(trB, MAT.asa);
     m.userData.role = 'printB';
     const ft = trB.flow.summary;
-    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Outputs`);
     grp.add(m);
   }
   // PRINT 3 (black): the outlet cowl outside, slid over the sleeve, turning the air down; stainless insect mesh across the bottom
@@ -8184,7 +9192,7 @@ function buildExhaust() {
     mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf) / 2);
     tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
   }
-  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S } };
+  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S }, buildMs: performance.now() - tB0, modelMs: { white: wsModel?.buildMs ?? null, black: trModel?.buildMs ?? null } };
   // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
   for (const [B, key] of [[shoeB, 'white'], [trB, 'black']]) {
     const fg = new THREE.Group();
@@ -9846,7 +10854,7 @@ async function exportPrints(btn) {
       '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
       'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
-      '  inlet to outlet; the white shoe stays round all the way, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
+      '  inlet to outlet; each axis of the white shoe's section moves one way only, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
       'Print 2, slot transition: black ASA (sun and heat). Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
       'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',
@@ -10354,8 +11362,12 @@ function updateVent() {
       ...(extra || []),
     ].map((t) => h('span', {}, t)));
   };
-  put('ventReadW', P?.shoe, P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`] : []);
-  put('ventReadB', P?.transition);
+  const wm = P?.shoe?.flow.summary.model?.metrics, bm = P?.transition?.flow.summary.model?.metrics;
+  put('ventReadW', P?.shoe, P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`,
+    ...(wm ? [`Loss estimate K ≈ ${wm.lossK_est.toFixed(2)} (bend ${wm.lossK_bend.toFixed(2)}, friction ${wm.lossK_fric.toFixed(2)}); turns ${Math.round(wm.totalTurnDeg)}° in all`] : [])] : []);
+  put('ventReadB', P?.transition, bm ? [
+    `Loss estimate K ≈ ${(bm.bendLoss + bm.frictionLoss).toFixed(2)} (bend ${bm.bendLoss.toFixed(2)}, friction ${bm.frictionLoss.toFixed(2)})${bm.velocityRatioSlotToPipe > 1 ? `; the slot runs ${bm.velocityRatioSlotToPipe.toFixed(1)}× the pipe's speed, so its exit costs more than this part` : ''}`,
+    ...(Math.max(bm.wallExcursion_mm.top, bm.wallExcursion_mm.brickSide) > 1 ? [`Walls that dip then recover: top ${Math.round(bm.wallExcursion_mm.top)} mm, brick side ${Math.round(bm.wallExcursion_mm.brickSide)} mm`] : [])] : []);
   if (P && cfg.exhaust.gap === 'auto') for (const id of ['vGap', 'vGap-n']) { const el = document.getElementById(id); if (el) el.value = P.pipeGap; }
 }
 function buildModeButtons() {

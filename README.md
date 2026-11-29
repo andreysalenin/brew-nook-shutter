@@ -24,6 +24,7 @@ Settings are saved in your browser.
 python3 build.py   # writes index.html (CDN) and test.html (local three from node_modules)
 ```
 
-- `src/`: the app (`main.js`, `body.html`, `style.css`).
+- `src/`: the app (`main.js`, `body.html`, `style.css`), plus `prints.js` (the printed exhaust parts as closed solids, STEP/STL export) and `fabpdf.js` (the fabrication PDF).
+- `agents/white/`, `agents/black/`: the analytic flow-path models for the two printed exhaust pieces (`whiteShoeModel`, `slotTransitionModel`), each with `DESIGN.md` (the maths) and `test.mjs` (`node agents/white/test.mjs` checks every design independently). `build.py` inlines `model.js` when present.
 - `vessels/`: one module per piece of equipment, plus the shared tri-clamp kit (`triclamp.js`). Only the IDs listed in `vessels/ready.txt` are inlined into the page. See `vessels/README.md` for the module contract.
 - `tools/`: Puppeteer scripts for screenshots and the settings-migration test. Run `npm install` first and serve the folder on port 8765.

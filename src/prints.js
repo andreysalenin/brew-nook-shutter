@@ -316,12 +316,32 @@ function smoothRings(path, M, N, frame, shape, tOf) {
   return { F, inner, outer, report: rep };
 }
 
+// rings from an analytic model's at(u) → { C, T, Wd, Hd, a, b, n } and wall(u): the agents' contract
+function ringsFromModel(model, M, N, phase) {
+  const F = [], inner = [], outer = [], rep = [];
+  for (let i = 0; i <= M; i++) {
+    const u = i / M, q = model.at(u), t = model.wall(u);
+    // curvature by central difference of the tangent along arc length
+    const e = 1e-3, qa = model.at(Math.max(0, u - e)), qb = model.at(Math.min(1, u + e));
+    const K = vmul(vsub(qb.T, qa.T), 1 / (model.L * (Math.min(1, u + e) - Math.max(0, u - e))));
+    F.push({ C: q.C, T: q.T, Wd: q.Wd, Hd: q.Hd, K });
+    inner.push(seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
+    outer.push(seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
+    const ka = Math.hypot(...K), Nk = ka > 1e-6 ? vmul(K, 1 / ka) : [0, 0, 0];
+    const dep = 2 * Math.hypot(q.a * vdot(Nk, q.Wd), q.b * vdot(Nk, q.Hd));
+    rep.push({ s: u * model.L, area: seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
+      floor: Math.min(...inner[i].map((pt) => pt[1])), top: Math.max(...outer[i].map((pt) => pt[1])), Hy: q.Hd[1] });
+  }
+  return { F, inner, outer, report: rep };
+}
+
 /* PRINT 1: the ceiling shoe (white). A 3 mm flange on the ceiling over the old grille, a spigot up into the
    bathroom duct, and a duct whose centre line turns smoothly from straight down to the pipe axis while it moves
    across to the brick. The section stays round at both ends and flattens (an ellipse, never more than ~2.8:1)
    only as far as the bend needs, with its area easing from the duct's to the pipe's. Ends in a socket with a stop
    for the PVC, or a spigot for the flex. */
 function shoeSolid(p) {
+  if (p.model) { const D = ringsFromModel(p.model, 96, 96, 0); return assembleShoe(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
   const { H, xv, zv, xe, ye, zE, fall, t, tf, flange, spOut, spIn, hs, mode, riEnd, rSock, sockLen } = p;
   const N = 96, M = 96;
   const P0 = [xv, H - tf, zv];
@@ -368,7 +388,11 @@ function shoeSolid(p) {
     if (!best || score > best.score) best = { score, arMax, half, ok, rd };
   }
   const D = smoothRings(pathFine, M, N, frame, shapeFor(best.arMax, best.half), tOf);
-  globalThis.__dbg = { x, uK, best, rows: D.F.filter((_, i) => i % 8 === 0).map((f, i) => { const ka = Math.hypot(...f.K); const Nk = vmul(f.K, 1 / (ka || 1)); return [i * 8, Math.round(1000 / ka), +vdot(Nk, f.Hd).toFixed(2), +vdot(Nk, f.Wd).toFixed(2), f.T.map((v) => +v.toFixed(2))]; }) };
+  return assembleShoe(p, D, (u) => pathFine.at(u).C, { hardOK: best.ok, aspectPlan: best.arMax });
+}
+function assembleShoe(p, D, centreAt, extra) {
+  const { H, xv, zv, t, tf, flange, spOut, spIn, hs, mode, rSock, sockLen } = p;
+  const N = D.inner[0].length, M = D.inner.length - 1;
   const B = new SolidBuilder();
   const FO = rrOffsets(flange, flange, 0.014, 0.014);
   const fTop = FO.map(([a, b]) => [xv + a, H, zv - b]), fBot = FO.map(([a, b]) => [xv + a, H - tf, zv - b]);
@@ -393,8 +417,8 @@ function shoeSolid(p) {
     B.strip(iE, iE1, -1); B.strip(oE, oE1, 1); B.annulus(oE1, iE1, qE.T);
   }
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => pathFine.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
-    summary: { ...summ, hardOK: best.ok, aspectPlan: best.arMax, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 
@@ -403,6 +427,7 @@ function shoeSolid(p) {
    exponent 2 → 10) with its area easing from the pipe's to the slot's. Then a flange that stops on the sleeve end
    and a spigot that goes into the sleeve. */
 function transitionSolid(p) {
+  if (p.model) { const D = ringsFromModel(p.model, 80, RR_N, Math.PI / 2); return assembleTransition(p, D, (u) => p.model.at(u).C, { hardOK: p.model.ok, model: p.model }); }
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
   const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
@@ -418,6 +443,14 @@ function transitionSolid(p) {
   const shape = (u) => { const e = sm5(u), n = 2 + (nS - 2) * e, A = A0 + (A1 - A0) * e, h = r0 + (hI - r0) * e; return { w: A / (seK(n) * h), h, n, A }; };
   const tStart = mode === 'socket' ? rSock + t - r0 : t;
   const D = smoothRings(path, M, N, { transport: false, phase: Math.PI / 2 }, shape, (u) => t + (tStart - t) * (1 - sm5(u / 0.2)));
+  return assembleTransition(p, D, (u) => path.at(u).C, { hardOK: D.report.every((q) => q.inside >= 0.004) });
+}
+function assembleTransition(p, D, centreAt, extra) {
+  const { t, S, slotW, slotH, W, mode, rSock, sockLen } = p;
+  const N = D.inner[0].length, M = D.inner.length - 1;
+  const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
+  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
+  const cx = S.xc, cy = (S.y0 + S.y1) / 2;
   const B = new SolidBuilder();
   const q0 = D.F[0], i0 = D.inner[0], o0 = D.outer[0];
   const mv = (ring, d) => ring.map((pt) => vadd(pt, vmul(q0.T, d)));
@@ -444,8 +477,8 @@ function transitionSolid(p) {
   B.annulus(S1, I1, [0, 0, 1]);
   B.strip(D.inner[M], I1, -1);
   const summ = ductSummary(D.report);
-  B.flow = { centre: Array.from({ length: 81 }, (_, i) => path.at(i / 80).C), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
-    summary: { ...summ, hardOK: D.report.every((q) => q.inside >= 0.004), minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
+  B.flow = { centre: Array.from({ length: 81 }, (_, i) => centreAt(i / 80)), rings: D.inner.filter((_, i) => i % 8 === 0), report: D.report,
+    summary: { ...summ, ...extra, minInside: Math.min(...D.report.map((q) => q.inside)) * 1000 } };
   return B;
 }
 

@@ -4898,7 +4898,7 @@ function defaults() {
   const full = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1500, front: true, back: true, ...extra });
   const fullB = (id, slot, deck, extra = {}) => ({ id, slot, deck, from: 0, to: 1200, front: true, back: true, ...extra });
   return {
-    v: 19,
+    v: 20,
     nook: { width: 1608, depth: 3130, height: 2665, fall: 50, crossFall: 10, ret: 130, retStep: 21, fenceToBrick: 1740, joists: [470, 930, 1380] },
     door: { show: true, fromBack: 520, width: 820, window: 600, windowH: 1020, hinge: 'back', opens: 'laundry' },
     drain: { show: true, offset: 185, width: 110 },
@@ -4932,8 +4932,7 @@ function defaults() {
       { id: 'kettle', kind: 'kettle', show: true, on: 'floor', x: 290, z: 420, along: 0, inset: 0, rot: -30 },
       { id: 'g40', kind: 'g40', show: true, on: 'green:g1', x: 0, z: 0, along: 250, inset: 0, rot: 0 },
       { id: 'reel', kind: 'reel', show: true, on: 'green:g3', x: 0, z: 0, along: 130, inset: 0, rot: 0 },
-      { id: 'pan', kind: 'pan', show: true, on: 'green:g3', x: 0, z: 0, along: 560, inset: 0, rot: 0 },
-      { id: 'kegsTop', kind: 'kegstack', show: true, on: 'green:g3', x: 0, z: 0, along: 1150, inset: 60, rot: 0 },
+      { id: 'kegsTop', kind: 'kegstack', show: true, on: 'green:g3', x: 0, z: 0, along: 860, inset: 60, rot: 0 },
       { id: 'hlt', kind: 'hlt', show: true, on: 'blue:b2', x: 0, z: 0, along: 275, inset: 0, rot: 90 },
       { id: 'mashtun', kind: 'mashtun', show: true, on: 'blue:b1', x: 0, z: 0, along: 875, inset: 0, rot: 22.5 },
       { id: 'pump', kind: 'riptide', show: true, on: 'blue:b1', x: 0, z: 0, along: 300, inset: 0, rot: 0 },
@@ -5089,7 +5088,14 @@ function migrate(c) {
     c.nook = { ...(c.nook || {}), width: 1608, height: 2665, crossFall: 10, retStep: 21 };
     c.v = 19;
   }
-  if (!c || typeof c !== 'object' || c.v !== 19) return d;
+  if (c && typeof c === 'object' && c.v === 19) {
+    // v19 -> v20: the pans are gone; the top-shelf kegs slide 290 mm away from the brick, clear of the exhaust under the vent
+    c = JSON.parse(JSON.stringify(c));
+    c.items = (c.items || []).filter((i) => i.kind !== 'pan');
+    const k = c.items.find((i) => i.id === 'kegsTop'); if (k && k.on === 'green:g3' && (k.along ?? 0) > 860) k.along = 860;
+    c.v = 20;
+  }
+  if (!c || typeof c !== 'object' || c.v !== 20) return d;
   const merged = { ...d, ...c };
   for (const k of ['nook', 'door', 'drain', 'dump', 'exhaust', 'shutter', 'view']) merged[k] = { ...d[k], ...(c[k] || {}) };
   if (!MOUNTS[merged.shutter.mount]) merged.shutter.mount = 'wall';
@@ -5461,7 +5467,7 @@ function makeMaterials() {
   MAT.pvc = S({ color: 0xe9e7df, roughness: 0.42, metalness: 0 });        // DWV PVC, off-white
   MAT.foil = S({ color: 0xc9ccd0, roughness: 0.38, metalness: 0.85 });    // insulated flexible duct, foil sleeve
   MAT.asa = S({ color: 0x2b2c2c, roughness: 0.7, metalness: 0 });         // printed ASA parts, black to match the shutter
-  MAT.asaWhite = S({ color: 0xeceae3, roughness: 0.6, metalness: 0 });    // printed part at the ceiling, white to match the PVC and ceiling
+  MAT.asaWhite = S({ color: 0xf4f3ee, roughness: 0.42, metalness: 0, side: THREE.DoubleSide });    // printed part at the ceiling, white to match the PVC and ceiling
   MAT.slotVoid = S({ color: 0x050505, roughness: 1, metalness: 0 });
   MAT.mesh = S({ color: 0x6a6d70, roughness: 0.8, metalness: 0.3, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
   MAT.coatBlack = S({ color: 0x1d1e20, roughness: 0.55, metalness: 0.1 }); // black powder coat
@@ -7511,7 +7517,13 @@ function buildExhaust() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     const shoe = new THREE.Mesh(g, MAT.asaWhite);
-    shoe.material.side = THREE.DoubleSide;
+    { // a thin grey silhouette so the white print reads against the white ceiling
+      const og = g.clone(), P2 = og.attributes.position, N2 = og.attributes.normal;
+      for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
+      const ol = new THREE.Mesh(og, new THREE.MeshBasicMaterial({ color: 0x8d8b84, side: THREE.BackSide }));
+      ol.raycast = () => {};
+      grp.add(ol);
+    }
     tip(shoe, 'Ceiling shoe (print 1, white)', `One smooth printed piece in white ASA or PETG, about ${Math.round((zE - zBack) * 1000)} long × 200 wide × ${Math.round(2 * rEnd * 1000)} deep. Its flat top covers the old ~170 mm grille opening, screwed up through a lip into the grille's frame, with a Ø150 spigot up into the bathroom duct (foil-taped). Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? 'in a Ø160 socket for the PVC' : 'in a Ø150 spigot for the flex'}. Prints best standing on its round end; it needs about ${Math.round((zE - zBack) * 1000)} mm of height, or print it as two halves split along the top`);
     grp.add(shoe);
     if (!pvc) grp.add(tip(cylBetween(0.075, V(xr, yAt(zE), zE - 0.002), V(xr, yAt(zE), zE + 0.06), MAT.asaWhite, 48), 'Ceiling shoe spigot', 'Ø150 spigot inside the flex, band-clamped and taped'));
@@ -9312,7 +9324,8 @@ function buildPanel() {
     h('div', { class: 'item' },
       h('div', { class: 'item-top' }, h('b', {}, 'Bathroom exhaust'), h('small', {}, 'Ø150 from the ceiling vent')),
       selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); }),
-      h('p', { class: 'note' }, 'Out through a sleeve in the top of the brick-side leg (option C only): a printed round-to-slot transition inside, a printed cowl outside.'),
+      h('p', { class: 'note' }, 'A white printed shoe at the ceiling turns it towards the brick; a black printed transition takes it through a sleeve in the top of the brick-side leg (option C only), out a printed cowl.'),
+      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => goView('exhaust') }, 'Show me the ceiling shoe')),
     ),
     h('div', { class: 'items', id: 'itemsList' }),
   ]));
@@ -9500,6 +9513,7 @@ const VIEWS = {
   head: { label: 'Headbox', hidden: true, get: ({ W, D, H }) => (cfg.shutter.mount === 'face'
     ? { pos: [W * 0.75, H - 0.55, D + 1.6], tgt: [W * 0.25, H + 0.1, D + 0.05], cut: { hideLeft: false, hideCeiling: false } }
     : { pos: [W * 0.55, H - 1.2, D - 2.0], tgt: [W * 0.2, H - 0.3, D - 0.1], cut: { hideLeft: false, hideCeiling: false } }) },
+  exhaust: { label: 'Exhaust', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.45, H - 0.915, 1.05], tgt: [W - 0.21, H - 0.065, 0.42], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
   base: { label: 'Base', hidden: true, get: ({ W, D }) => ({ pos: [W * 0.45, 0.55, D - 0.85], tgt: [0.05, 0.06, layout ? layout.zs : D], cut: { hideLeft: false } }) },
 };
 let tween = null;

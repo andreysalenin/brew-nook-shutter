@@ -2758,6 +2758,7 @@ function loftRoundToRect(ca, r, cb, w, h, mat, n = 64, m = 24) {
   const mm = mesh(g, mat);
   return mm;
 }
+const blackMinCache = new Map(); // (route, gap, length) → shortest black-piece run that keeps its walls one-way, mm
 function buildExhaust() {
   const tB0 = performance.now();
   clearGroup(G.exhaust);
@@ -2794,6 +2795,12 @@ function buildExhaust() {
     } catch (e) { console.warn('white shoe model failed', e); wsModel = null; }
   }
   let yA, shoeB;
+  let whiteLow = null;
+  if (wsModel && !wsModel.ok && !gapAuto && typeof whiteShoeMinGap === 'function') {
+    // the pipe is set higher than the white piece can turn the air: say how low it has to go
+    const g = whiteShoeMinGap(cfg.exhaust.route, zE - zv, { W, H, xv, zv, fall: EXH.fall });
+    whiteLow = { why: wsModel.why, minGap: g == null ? null : Math.round(g * 1000) };
+  }
   if (wsModel) { yA = H - wsModel.gap - r; shoeB = mkShoe(yA, wsModel); }
   else if (gapAuto) {
     yA = yA0; shoeB = mkShoe(yA);
@@ -2847,12 +2854,25 @@ function buildExhaust() {
   }
   // PRINT 2 (black): round to the 50 × 240 slot, a flange that stops on the sleeve end, a spigot into the sleeve
   // the black piece: the analytic model from agents/black (falls back to the built-in sweep if it is missing or infeasible)
-  let trModel = null;
+  let trModel = null, blackShort = null;
   if (typeof slotTransitionModel === 'function') {
+    const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 };
+    const mk = (Lb) => slotTransitionModel({ W, H, zv, zT: zF - Lb, route: cfg.exhaust.route, Lb, gap: H - (yA + r), fall: EXH.fall, slot });
     try {
-      trModel = slotTransitionModel({ W, H, zv, zT, route: cfg.exhaust.route, Lb: (S.z0 - 0.006) - zT, gap: H - (yA + r), fall: EXH.fall,
-        slot: { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 } });
-      if (!trModel.ok) trModel = null;
+      trModel = mk(zF - zT);
+      if (!trModel.ok) {
+        // too short to keep every wall moving one way: say so, and find the shortest run that does at this pipe height
+        const key = `${cfg.exhaust.route}|${Math.round((H - (yA + r)) * 1000)}|${Math.round((zF - zT) * 1000)}`;
+        if (!blackMinCache.has(key)) {
+          let found = null;
+          for (let Lb = Math.ceil((zF - zT) * 100 + 1e-9) / 100; Lb <= 0.40 + 1e-9 && !found; Lb += 0.01) if (mk(+Lb.toFixed(2)).ok) found = Math.round(Lb * 1000);
+          blackMinCache.set(key, found);
+        }
+        blackShort = { why: trModel.why, minLen: blackMinCache.get(key) };
+        // stand-in shape: the first black model (no wall rule), or the built-in sweep if that cannot do it either
+        trModel = null;
+        if (typeof slotTransitionModelV1 === 'function') { const v1 = slotTransitionModelV1({ W, H, zv, zT, route: cfg.exhaust.route, Lb: zF - zT, gap: H - (yA + r), fall: EXH.fall, slot }); if (v1.ok) trModel = v1; }
+      }
     } catch (e) { console.warn('slot transition model failed', e); trModel = null; }
   }
   const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, tSp: EXH.spigotWall, zSpigotEnd: S.z1 + EXH.stub, model: trModel });
@@ -2860,7 +2880,7 @@ function buildExhaust() {
     const m = printMesh(trB, MAT.asa);
     m.userData.role = 'printB';
     const ft = trB.flow.summary;
-    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls (2 mm on the spigot through the sleeve, for more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls runs right through the sleeve and stands ${Math.round(EXH.stub * 1000)} mm proud of its outside end, where the outlet cap presses on. Download it as STEP or STL from Outputs`);
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls tapering to 2 mm at the flange, flush with the 2 mm spigot through the sleeve (more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out, and none of its walls moves out and back in. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls runs right through the sleeve and stands ${Math.round(EXH.stub * 1000)} mm proud of its outside end, where the outlet cap presses on. Download it as STEP or STL from Outputs`);
     grp.add(m);
   }
   // PRINT 3 (black): the outlet cap, pressed onto the end of the black spigot where it stands out of the sleeve; the air
@@ -2877,7 +2897,7 @@ function buildExhaust() {
     mesh2.position.set(k.cx, k.cy, k.zr + 0.0003);
     tip(mesh2, 'Insect mesh', 'Stainless insect mesh glued into the rebate on the outlet cap'); grp.add(mesh2);
   }
-  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S }, buildMs: performance.now() - tB0, modelMs: { white: wsModel?.buildMs ?? null, black: trModel?.buildMs ?? null } };
+  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, blackShort, whiteLow, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S }, buildMs: performance.now() - tB0, modelMs: { white: wsModel?.buildMs ?? null, black: trModel?.buildMs ?? null } };
   // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
   for (const [B, key] of [[shoeB, 'white'], [trB, 'black']]) {
     const fg = new THREE.Group();
@@ -3208,6 +3228,8 @@ function runChecks() {
     }
     if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route.startsWith('pvc') ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
   }
+  if (exhaustPrints?.whiteLow) add('warn', `The exhaust pipe is set too high (Vent tab) for the white piece to turn the air with a 4 mm inside radius, so the model shows a stand-in shape. ${exhaustPrints.whiteLow.minGap ? `Set its top at least ${exhaustPrints.whiteLow.minGap} mm below the ceiling, or tick Auto.` : 'Lower it, or tick Auto.'}`);
+  if (exhaustPrints?.blackShort) add('warn', `The black exhaust piece has too short a run (Vent tab) to keep every wall moving one way, so the model shows a stand-in shape. ${exhaustPrints.blackShort.minLen ? `Give it at least ${exhaustPrints.blackShort.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`);
   if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to the outlet; the black piece's spigot runs right through the sleeve and the air leaves straight out through a meshed cap pressed onto it. Nothing reaches the nook or the inside of the leg.`);
   if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
   // Ventilation reminder
@@ -3583,13 +3605,13 @@ async function exportPrints(btn) {
       `Bathroom exhaust prints for the brew nook, ${P.route === 'flex' ? 'Ø150 insulated flex' : `DN${P.route === 'pvc100' ? 100 : 150} PVC (Ø${P.pipeOD})`} run.`,
       'Each part comes as STEP (a faceted solid for CAD: Fusion, FreeCAD, Onshape, SolidWorks) and STL (for the slicer). Millimetres, as installed.',
       '', ...sizes, '',
-      'Walls are 3 mm (2 mm on the black spigot through the sleeve): set enough perimeters to print them solid (7 at 0.45 mm line width;',
+      'Walls are 3 mm (the black piece tapers to 2 mm at its flange; its spigot is 2 mm): set enough perimeters to print them solid (7 at 0.45 mm line width;',
       '  the 2 mm spigot walls come out at 4 to 5).',
       'Print 1, ceiling shoe: white PETG or ASA. Print it upside down, standing on the end of its Ø149 spigot, with tree supports',
       '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
       'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
-      '  inlet to outlet; each axis of the white shoe section moves one way only, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
+      '  inlet to outlet; each axis of the white shoe section moves one way only, the black piece goes round to slot in one direction only and none of its walls moves out and back in; the floor falls all the way to the outlet.',
       'Print 2, slot transition: black ASA (sun and heat). Print it standing on the end of its spigot, with a brim and tree supports',
       '  under the flange. EPDM foam tape on the flange face; the 49 x 239 spigot goes right through the stainless sleeve and',
       '  stands 13 mm out of its outside end.',
@@ -3860,7 +3882,8 @@ function updateOutputs() {
   set('pdf', D ? [`Legs ${Math.round(D.leftLeg.height)} / ${Math.round(D.rightLeg.height)} to the top of the U`, `${D.finish === 'black' ? 'Black powder coat, bare rings at the ports' : 'Bare 316'}`, `${D.exhaust ? 'With the exhaust sleeve (H5)' : 'No exhaust sleeve'}`] : [], !!D, 'Only for mount C, the stainless U frame.');
   const P = exhaustPrints;
   const part = (B, name) => { const m = solidMM(B), e = [0, 1, 2].map((k) => Math.round(Math.max(...m.v.map((v) => v[k])))); return `${name}: ${e[2]} × ${e[0]} × ${e[1]} mm, ${Math.round(B.check().volume * 1e6)} cm³`; };
-  set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cap'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P, 'Choose a ducted exhaust (Equipment → Bathroom exhaust) with mount C.');
+  set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cap'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P && !P.blackShort && !P.whiteLow,
+    P?.whiteLow ? `The white piece is a stand-in: the pipe is set too high for it. ${P.whiteLow.minGap ? `Set the pipe top at least ${P.whiteLow.minGap} mm below the ceiling (Vent tab), or tick Auto.` : 'Lower the pipe (Vent tab), or tick Auto.'}` : P?.blackShort ? `The black piece is a stand-in: its run is too short to keep every wall moving one way. ${P.blackShort.minLen ? `Give it at least ${P.blackShort.minLen} mm (Vent tab)` : 'Lengthen its run (Vent tab)'}, or lower the pipe.` : 'Choose a ducted exhaust (Vent tab) with mount C.');
   set('snap', [`${renderer.domElement.width * 2} × ${renderer.domElement.height * 2} px`], true);
   set('cfg', [`Settings version ${cfg.v}`], true);
 }
@@ -4149,9 +4172,10 @@ function updateVent() {
     ].map((t) => h('span', {}, t)));
   };
   const wm = P?.shoe?.flow.summary.model?.metrics, bm = P?.transition?.flow.summary.model?.metrics;
-  put('ventReadW', P?.shoe, P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`,
+  put('ventReadW', P?.shoe, P?.whiteLow ? [`⚠ The pipe is too high for the white piece to turn the air with a 4 mm inside radius, so this is a stand-in shape. ${P.whiteLow.minGap ? `Set the pipe top at least ${P.whiteLow.minGap} mm below the ceiling (or tick Auto)` : 'Lower the pipe (or tick Auto)'}.`] : P ? [`Pipe top ${P.pipeGap} mm below the ceiling${cfg.exhaust.gap === 'auto' ? ' (auto)' : ''}`,
     ...(wm ? [`Loss estimate K ≈ ${wm.lossK_est.toFixed(2)} (bend ${wm.lossK_bend.toFixed(2)}, friction ${wm.lossK_fric.toFixed(2)}); turns ${Math.round(wm.totalTurnDeg)}° in all`] : [])] : []);
-  put('ventReadB', P?.transition, bm ? [
+  const bs = P?.blackShort, shortMsg = bs ? [`⚠ Too short for the black piece to keep every wall moving one way, so this is a stand-in shape. ${bs.minLen ? `Give it at least ${bs.minLen} mm at this pipe height` : 'Lengthen its run'}, or lower the pipe.`] : [];
+  put('ventReadB', P?.transition, bs ? shortMsg : bm ? [
     `Loss estimate K ≈ ${(bm.bendLoss + bm.frictionLoss).toFixed(2)} (bend ${bm.bendLoss.toFixed(2)}, friction ${bm.frictionLoss.toFixed(2)})${bm.velocityRatioSlotToPipe > 1 ? `; the slot runs ${bm.velocityRatioSlotToPipe.toFixed(1)}× the pipe's speed, so its exit costs more than this part` : ''}`,
     ...(Math.max(bm.wallExcursion_mm.top, bm.wallExcursion_mm.brickSide) > 1 ? [`Walls that dip then recover: top ${Math.round(bm.wallExcursion_mm.top)} mm, brick side ${Math.round(bm.wallExcursion_mm.brickSide)} mm`] : [])] : []);
   if (P && cfg.exhaust.gap === 'auto') for (const id of ['vGap', 'vGap-n']) { const el = document.getElementById(id); if (el) el.value = P.pipeGap; }

@@ -7980,23 +7980,30 @@ function assembleTransition(p, D, centreAt, extra) {
   return B;
 }
 
-/* PRINT 3: the outlet cowl (black). Slides 8 mm over the outside end of the sleeve and turns the air down. */
-function cowlSolid(p) {
-  const { S, zLeg, t } = p;
-  const x0 = S.x0 - 0.001 - t, x1 = S.x1 + 0.001 + t, yt = S.y1 + 0.001 + t, yb = S.y0 - 0.07, zb = S.z1 - 0.008, zf = zLeg + 0.075;
-  const xi0 = x0 + t, xi1 = x1 - t, yti = yt - t, zfi = zf - t;
+/* PRINT 3: the outlet cap (black). A rectangular frame: it slides 8 mm over the outside end of the sleeve, stops on
+   the sleeve's end so the 50 x 240 bore runs straight out flush, and carries the insect mesh in a 1 mm rebate on its
+   face. The air leaves straight out through the full bore. */
+function capSolid(p) {
+  const { S, t } = p, c = p.clear ?? 0.0005, wall = p.sleeveWall ?? 0.002, lap = p.lap ?? 0.008, front = p.front ?? 0.004, reb = p.rebate ?? 0.001;
+  const N = RR_N, cx = (S.x0 + S.x1) / 2, cy = (S.y0 + S.y1) / 2, sw = S.x1 - S.x0, sh = S.y1 - S.y0;
+  const zb = S.z1 - lap, zs = S.z1, zf = S.z1 + front, zr = zf - reb;
+  const ring = (w, h, r, z) => placeRing(rrOffsets(w, h, r, r), cx, cy, z);
+  const kw = sw + 2 * c, kh = sh + 2 * c;                 // socket over the sleeve
+  const bw = sw - 2 * wall, bh = sh - 2 * wall;           // the sleeve's bore, continued flush
+  const Ob = ring(kw + 2 * t, kh + 2 * t, 0.003, zb), Of = ring(kw + 2 * t, kh + 2 * t, 0.003, zf);
+  const Kb = ring(kw, kh, 0.001, zb), Ks = ring(kw, kh, 0.001, zs);
+  const Bs = ring(bw, bh, 0.001, zs), Br = ring(bw, bh, 0.001, zr);
+  const Rr = ring(kw, kh, 0.001, zr), Rf = ring(kw, kh, 0.001, zf);   // mesh rebate, as wide as the sleeve end
   const B = new SolidBuilder();
-  const P = (x, y, z) => [x, y, z];
-  B.face([P(x0, yt, zb), P(x1, yt, zb), P(x1, yt, zf), P(x0, yt, zf)], [], [0, 1, 0]);              // top
-  B.face([P(x0, yb, zf), P(x1, yb, zf), P(x1, yt, zf), P(x0, yt, zf)], [], [0, 0, 1]);              // front
-  B.face([P(x0, yb, zb), P(x0, yt, zb), P(x0, yt, zf), P(x0, yb, zf)], [], [-1, 0, 0]);             // left
-  B.face([P(x1, yb, zb), P(x1, yb, zf), P(x1, yt, zf), P(x1, yt, zb)], [], [1, 0, 0]);              // right
-  B.face([P(x0, yb, zb), P(xi0, yb, zb), P(xi0, yti, zb), P(xi1, yti, zb), P(xi1, yb, zb), P(x1, yb, zb), P(x1, yt, zb), P(x0, yt, zb)], [], [0, 0, -1]); // back rim
-  B.face([P(x0, yb, zb), P(x0, yb, zf), P(x1, yb, zf), P(x1, yb, zb), P(xi1, yb, zb), P(xi1, yb, zfi), P(xi0, yb, zfi), P(xi0, yb, zb)], [], [0, -1, 0]); // bottom rim
-  B.face([P(xi0, yti, zb), P(xi0, yti, zfi), P(xi1, yti, zfi), P(xi1, yti, zb)], [], [0, -1, 0]);   // inside top
-  B.face([P(xi0, yb, zfi), P(xi0, yti, zfi), P(xi1, yti, zfi), P(xi1, yb, zfi)], [], [0, 0, -1]);   // inside front
-  B.face([P(xi0, yb, zb), P(xi0, yb, zfi), P(xi0, yti, zfi), P(xi0, yti, zb)], [], [1, 0, 0]);      // inside left
-  B.face([P(xi1, yb, zb), P(xi1, yti, zb), P(xi1, yti, zfi), P(xi1, yb, zfi)], [], [-1, 0, 0]);     // inside right
+  B.strip(Ob, Of, 1);                      // outside
+  B.annulus(Ob, Kb, [0, 0, -1]);           // back rim (2 mm off the post)
+  B.strip(Kb, Ks, -1);                     // socket walls round the sleeve
+  B.annulus(Ks, Bs, [0, 0, -1]);           // stop face on the sleeve's end
+  B.strip(Bs, Br, -1);                     // bore
+  B.annulus(Rr, Br, [0, 0, 1]);            // rebate floor: the mesh sits here
+  B.strip(Rr, Rf, -1);                     // rebate edge
+  B.annulus(Of, Rf, [0, 0, 1]);            // front face
+  B.cap = { zb, zs, zf, zr, outer: [kw + 2 * t, kh + 2 * t], bore: [bw, bh], rebate: [kw, kh], cx, cy };
   return B;
 }
 
@@ -9182,17 +9189,18 @@ function buildExhaust() {
     tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls (2 mm on the spigot into the sleeve, for more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls goes 38 mm into the sleeve. Download it as STEP or STL from Outputs`);
     grp.add(m);
   }
-  // PRINT 3 (black): the outlet cowl outside, slid over the sleeve, turning the air down; stainless insect mesh across the bottom
-  const cwB = cowlSolid({ S, zLeg: L.dumpJamb.z1, t: 0.0025 });
+  // PRINT 3 (black): the outlet cap outside, slid over the sleeve end; the air leaves straight out through the full bore,
+  // with stainless insect mesh in a rebate on the cap's face
+  const cwB = capSolid({ S, t: 0.0025, sleeveWall: EXH.wall });
   {
     const m = printMesh(cwB, MAT.asa);
     m.userData.role = 'printB';
-    tip(m, 'Outlet cowl (print 3, black)', `Small print in black ASA (UV-stable), ${Math.round((S.x1 - S.x0 + 0.007) * 1000)} wide so it sits in the 70 mm strip between the brick and the side frame. Slides 8 mm over the sleeve on silicone and turns the air straight down; glue stainless insect mesh across the open bottom`);
+    const k = cwB.cap, mm = (v) => Math.round(v * 1000);
+    tip(m, 'Outlet cap (print 3, black)', `A rectangular frame in black ASA (UV-stable), ${mm(k.outer[0])} × ${mm(k.outer[1])} × ${mm(k.zf - k.zb)} mm. It slides 8 mm over the sleeve's outside end on neutral-cure silicone and stops on the end, so the ${mm(k.bore[0])} × ${mm(k.bore[1])} bore runs straight out, flush (${Math.round(k.bore[0] * k.bore[1] * 1e6).toLocaleString('en-AU')} mm² before the mesh). Stainless insect mesh is glued into a 1 mm rebate on its face. The run falls 1° outwards, so rain or condensate that gets in drains back out`);
     grp.add(m);
-    const t = 0.0025, x0 = S.x0 - 0.001, x1 = S.x1 + 0.001, zb = S.z1 - 0.008, zf = L.dumpJamb.z1 + 0.075 - t, yb = S.y0 - 0.07;
-    const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, zf - zb), MAT.mesh);
-    mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf) / 2);
-    tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
+    const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(k.rebate[0], k.rebate[1]), MAT.mesh);
+    mesh2.position.set(k.cx, k.cy, k.zr + 0.0003);
+    tip(mesh2, 'Insect mesh', 'Stainless insect mesh glued into the rebate on the outlet cap'); grp.add(mesh2);
   }
   exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap, geo: { W, H, xv, zv, xr, r, riPipe, rIn, yA, zE, zT, fall: EXH.fall, S }, buildMs: performance.now() - tB0, modelMs: { white: wsModel?.buildMs ?? null, black: trModel?.buildMs ?? null } };
   // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
@@ -9525,7 +9533,7 @@ function runChecks() {
     }
     if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route.startsWith('pvc') ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
   }
-  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to a downturned cowl. Nothing reaches the nook or the inside of the leg.`);
+  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to the outlet, where the air leaves straight out through a meshed cap. Nothing reaches the nook or the inside of the leg.`);
   if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
   // Ventilation reminder
   add('info', 'With the shutter down the nook has no airflow. Never run the gas burner with it closed, and give the glycol chiller and fermenters somewhere to vent (a vented slat row or leave it 100 mm up).');
@@ -10400,7 +10408,7 @@ function makeFabPdf(jsPDF, D) {
       const sP = 0.4, ox = 300, oy = 211; // ox = brick face, oy = outside face of the leg
       const PX = (fromBrick) => ox - fromBrick * sP, PZ = (out) => oy + out * sP; // out: + outside, - inside
       txt('DETAIL F: EXHAUST SLEEVE (ITEM 12, H5)', 262, 163, { size: 8, bold: true });
-      txt(`for the bathroom exhaust, ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[E5.route] || 'duct'} to a printed transition inside and a printed cowl outside`, 262, 167, { size: 5.6, color: CL });
+      txt(`for the bathroom exhaust, ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[E5.route] || 'duct'} to a printed transition inside and a printed outlet cap outside`, 262, 167, { size: 5.6, color: CL });
       // brick
       hatch(ox, PZ(-d - 22), ox + 4, PZ(30), 1.6, CL); txt('BRICK', ox + 7.5, PZ(-d / 2), { size: 5.2, color: CL });
       // leg walls (hatched), with the slot cut through both 100 faces
@@ -10416,12 +10424,12 @@ function makeFabPdf(jsPDF, D) {
       doc.rect(PX(xs1), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
       doc.rect(PX(xs0 + E5.wall), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
       pen(THIN, INK);
-      // side frame and cowl phantoms
+      // side frame and outlet cap phantoms
       pen(THIN, ACC, [1.2, 0.6, 0.3, 0.6]); doc.rect(PX(RLw), PZ(0), (RLw - 70) * sP, 25 * sP); pen(THIN, INK);
       txt('SIDE FRAME', PX(85), PZ(25) + 3, { size: 5, color: ACC, align: 'center' });
-      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3.5), PZ(E5.proud - 8), (E5.outerW + 7) * sP, (75 - E5.proud + 8) * sP);
+      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3), PZ(E5.proud - 8), (E5.outerW + 6) * sP, 12 * sP);
       doc.rect(PX(xs1 + 6), PZ(-d - E5.proud - 4), (E5.outerW + 12) * sP, 4 * sP); pen(THIN, INK);
-      txt('PRINTED COWL', PX(E5.xc) - 14, PZ(60), { size: 5, color: CL, align: 'center' });
+      txt('PRINTED CAP + MESH', PX(E5.xc), PZ(E5.proud + 4) + 3.5, { size: 5, color: CL, align: 'center' });
       txt('TRANSITION FLANGE', PX(E5.xc), PZ(-d - E5.proud - 4) - 1.5, { size: 5, color: CL, align: 'center' });
       // dims
       dimH(PX(0), PX(xs0), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(-d - E5.proud), f0(xs0), { size: 6 });
@@ -10445,8 +10453,8 @@ function makeFabPdf(jsPDF, D) {
         'Coat inside and out with the frame.',
         'Clear area 12 000 sq mm (about 68 % of Ø150).',
         'Printed parts (ASA): transition inside on an',
-        'EPDM cord; cowl outside on silicone, outlet',
-        'facing down with stainless insect mesh.',
+        'EPDM cord; outlet cap outside on silicone,',
+        'stainless insect mesh; the air goes straight out.',
       ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
     }
     if (D.rivnuts.fromTop) {
@@ -10835,7 +10843,7 @@ async function exportPrints(btn) {
     const parts = [
       ['1-ceiling-shoe-white', 'Ceiling shoe (print 1, white)', P.shoe],
       ['2-slot-transition-black', 'Slot transition (print 2, black)', P.transition],
-      ['3-outlet-cowl-black', 'Outlet cowl (print 3, black)', P.cowl],
+      ['3-outlet-cap-black', 'Outlet cap (print 3, black)', P.cowl],
     ];
     const files = [];
     const sizes = [];
@@ -10860,8 +10868,8 @@ async function exportPrints(btn) {
       '  inlet to outlet; each axis of the white shoe section moves one way only, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
       'Print 2, slot transition: black ASA (sun and heat). Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
-      'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',
-      '  then glue stainless insect mesh across the open bottom.',
+      'Print 3, outlet cap: black ASA. Print it face down. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone',
+      '  until it stops on the sleeve end, then glue stainless insect mesh into the 1 mm rebate on its face.',
       'All three follow the planner\'s current settings: change the nook or the pipe there and download again.', '',
     ].join('\r\n') });
     const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, makeZip(files));
@@ -11081,7 +11089,7 @@ function outCard(id, title, fmt, desc) {
 function buildOutputs(ta, toast) {
   const wrap = h('div', { class: 'outputs' },
     outCard('pdf', 'U-frame fabrication drawings', 'A3 PDF', 'Five sheets for the fabricator: general arrangement, details, drilling and rivnuts, the weld → powder coat → weld sequence, and 3D views. Drawn from the model as it stands.'),
-    outCard('prints', 'Exhaust print files', 'STEP + STL', 'The white ceiling shoe, the black slot transition and the outlet cowl, as closed solids for CAD (STEP) and the slicer (STL), with a README of print notes. In one zip.'),
+    outCard('prints', 'Exhaust print files', 'STEP + STL', 'The white ceiling shoe, the black slot transition and the outlet cap, as closed solids for CAD (STEP) and the slicer (STL), with a README of print notes. In one zip.'),
     outCard('snap', 'Picture of this view', 'PNG', 'The 3D view exactly as it is on screen now, at twice the screen resolution.'),
     outCard('cfg', 'Settings', 'JSON', 'Everything you have set here: sizes, mount, colours, gear and its places. Kept in this browser automatically; save a file to keep it safe or to open it on another device.'));
   const q = (id, sel) => wrap.querySelector(`#out-${id} [${sel}]`);
@@ -11126,7 +11134,7 @@ function updateOutputs() {
   set('pdf', D ? [`Legs ${Math.round(D.leftLeg.height)} / ${Math.round(D.rightLeg.height)} to the top of the U`, `${D.finish === 'black' ? 'Black powder coat, bare rings at the ports' : 'Bare 316'}`, `${D.exhaust ? 'With the exhaust sleeve (H5)' : 'No exhaust sleeve'}`] : [], !!D, 'Only for mount C, the stainless U frame.');
   const P = exhaustPrints;
   const part = (B, name) => { const m = solidMM(B), e = [0, 1, 2].map((k) => Math.round(Math.max(...m.v.map((v) => v[k])))); return `${name}: ${e[2]} × ${e[0]} × ${e[1]} mm, ${Math.round(B.check().volume * 1e6)} cm³`; };
-  set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cowl'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P, 'Choose a ducted exhaust (Equipment → Bathroom exhaust) with mount C.');
+  set('prints', P ? [part(P.shoe, 'White shoe'), part(P.transition, 'Black transition'), part(P.cowl, 'Black cap'), `For ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[P.route]}`] : [], !!P, 'Choose a ducted exhaust (Equipment → Bathroom exhaust) with mount C.');
   set('snap', [`${renderer.domElement.width * 2} × ${renderer.domElement.height * 2} px`], true);
   set('cfg', [`Settings version ${cfg.v}`], true);
 }

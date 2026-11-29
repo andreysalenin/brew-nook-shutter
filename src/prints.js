@@ -484,23 +484,30 @@ function assembleTransition(p, D, centreAt, extra) {
   return B;
 }
 
-/* PRINT 3: the outlet cowl (black). Slides 8 mm over the outside end of the sleeve and turns the air down. */
-function cowlSolid(p) {
-  const { S, zLeg, t } = p;
-  const x0 = S.x0 - 0.001 - t, x1 = S.x1 + 0.001 + t, yt = S.y1 + 0.001 + t, yb = S.y0 - 0.07, zb = S.z1 - 0.008, zf = zLeg + 0.075;
-  const xi0 = x0 + t, xi1 = x1 - t, yti = yt - t, zfi = zf - t;
+/* PRINT 3: the outlet cap (black). A rectangular frame: it slides 8 mm over the outside end of the sleeve, stops on
+   the sleeve's end so the 50 x 240 bore runs straight out flush, and carries the insect mesh in a 1 mm rebate on its
+   face. The air leaves straight out through the full bore. */
+function capSolid(p) {
+  const { S, t } = p, c = p.clear ?? 0.0005, wall = p.sleeveWall ?? 0.002, lap = p.lap ?? 0.008, front = p.front ?? 0.004, reb = p.rebate ?? 0.001;
+  const N = RR_N, cx = (S.x0 + S.x1) / 2, cy = (S.y0 + S.y1) / 2, sw = S.x1 - S.x0, sh = S.y1 - S.y0;
+  const zb = S.z1 - lap, zs = S.z1, zf = S.z1 + front, zr = zf - reb;
+  const ring = (w, h, r, z) => placeRing(rrOffsets(w, h, r, r), cx, cy, z);
+  const kw = sw + 2 * c, kh = sh + 2 * c;                 // socket over the sleeve
+  const bw = sw - 2 * wall, bh = sh - 2 * wall;           // the sleeve's bore, continued flush
+  const Ob = ring(kw + 2 * t, kh + 2 * t, 0.003, zb), Of = ring(kw + 2 * t, kh + 2 * t, 0.003, zf);
+  const Kb = ring(kw, kh, 0.001, zb), Ks = ring(kw, kh, 0.001, zs);
+  const Bs = ring(bw, bh, 0.001, zs), Br = ring(bw, bh, 0.001, zr);
+  const Rr = ring(kw, kh, 0.001, zr), Rf = ring(kw, kh, 0.001, zf);   // mesh rebate, as wide as the sleeve end
   const B = new SolidBuilder();
-  const P = (x, y, z) => [x, y, z];
-  B.face([P(x0, yt, zb), P(x1, yt, zb), P(x1, yt, zf), P(x0, yt, zf)], [], [0, 1, 0]);              // top
-  B.face([P(x0, yb, zf), P(x1, yb, zf), P(x1, yt, zf), P(x0, yt, zf)], [], [0, 0, 1]);              // front
-  B.face([P(x0, yb, zb), P(x0, yt, zb), P(x0, yt, zf), P(x0, yb, zf)], [], [-1, 0, 0]);             // left
-  B.face([P(x1, yb, zb), P(x1, yb, zf), P(x1, yt, zf), P(x1, yt, zb)], [], [1, 0, 0]);              // right
-  B.face([P(x0, yb, zb), P(xi0, yb, zb), P(xi0, yti, zb), P(xi1, yti, zb), P(xi1, yb, zb), P(x1, yb, zb), P(x1, yt, zb), P(x0, yt, zb)], [], [0, 0, -1]); // back rim
-  B.face([P(x0, yb, zb), P(x0, yb, zf), P(x1, yb, zf), P(x1, yb, zb), P(xi1, yb, zb), P(xi1, yb, zfi), P(xi0, yb, zfi), P(xi0, yb, zb)], [], [0, -1, 0]); // bottom rim
-  B.face([P(xi0, yti, zb), P(xi0, yti, zfi), P(xi1, yti, zfi), P(xi1, yti, zb)], [], [0, -1, 0]);   // inside top
-  B.face([P(xi0, yb, zfi), P(xi0, yti, zfi), P(xi1, yti, zfi), P(xi1, yb, zfi)], [], [0, 0, -1]);   // inside front
-  B.face([P(xi0, yb, zb), P(xi0, yb, zfi), P(xi0, yti, zfi), P(xi0, yti, zb)], [], [1, 0, 0]);      // inside left
-  B.face([P(xi1, yb, zb), P(xi1, yti, zb), P(xi1, yti, zfi), P(xi1, yb, zfi)], [], [-1, 0, 0]);     // inside right
+  B.strip(Ob, Of, 1);                      // outside
+  B.annulus(Ob, Kb, [0, 0, -1]);           // back rim (2 mm off the post)
+  B.strip(Kb, Ks, -1);                     // socket walls round the sleeve
+  B.annulus(Ks, Bs, [0, 0, -1]);           // stop face on the sleeve's end
+  B.strip(Bs, Br, -1);                     // bore
+  B.annulus(Rr, Br, [0, 0, 1]);            // rebate floor: the mesh sits here
+  B.strip(Rr, Rf, -1);                     // rebate edge
+  B.annulus(Of, Rf, [0, 0, 1]);            // front face
+  B.cap = { zb, zs, zf, zr, outer: [kw + 2 * t, kh + 2 * t], bore: [bw, bh], rebate: [kw, kh], cx, cy };
   return B;
 }
 

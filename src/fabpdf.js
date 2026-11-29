@@ -701,7 +701,7 @@ function makeFabPdf(jsPDF, D) {
       const sP = 0.4, ox = 300, oy = 211; // ox = brick face, oy = outside face of the leg
       const PX = (fromBrick) => ox - fromBrick * sP, PZ = (out) => oy + out * sP; // out: + outside, - inside
       txt('DETAIL F: EXHAUST SLEEVE (ITEM 12, H5)', 262, 163, { size: 8, bold: true });
-      txt(`for the bathroom exhaust, ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[E5.route] || 'duct'} to a printed transition inside and a printed cowl outside`, 262, 167, { size: 5.6, color: CL });
+      txt(`for the bathroom exhaust, ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[E5.route] || 'duct'} to a printed transition inside and a printed outlet cap outside`, 262, 167, { size: 5.6, color: CL });
       // brick
       hatch(ox, PZ(-d - 22), ox + 4, PZ(30), 1.6, CL); txt('BRICK', ox + 7.5, PZ(-d / 2), { size: 5.2, color: CL });
       // leg walls (hatched), with the slot cut through both 100 faces
@@ -717,12 +717,12 @@ function makeFabPdf(jsPDF, D) {
       doc.rect(PX(xs1), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
       doc.rect(PX(xs0 + E5.wall), PZ(-d - E5.proud), E5.wall * sP, (d + 2 * E5.proud) * sP, 'FD');
       pen(THIN, INK);
-      // side frame and cowl phantoms
+      // side frame and outlet cap phantoms
       pen(THIN, ACC, [1.2, 0.6, 0.3, 0.6]); doc.rect(PX(RLw), PZ(0), (RLw - 70) * sP, 25 * sP); pen(THIN, INK);
       txt('SIDE FRAME', PX(85), PZ(25) + 3, { size: 5, color: ACC, align: 'center' });
-      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3.5), PZ(E5.proud - 8), (E5.outerW + 7) * sP, (75 - E5.proud + 8) * sP);
+      pen(THIN, CL, [1.2, 0.6]); doc.rect(PX(xs1 + 3), PZ(E5.proud - 8), (E5.outerW + 6) * sP, 12 * sP);
       doc.rect(PX(xs1 + 6), PZ(-d - E5.proud - 4), (E5.outerW + 12) * sP, 4 * sP); pen(THIN, INK);
-      txt('PRINTED COWL', PX(E5.xc) - 14, PZ(60), { size: 5, color: CL, align: 'center' });
+      txt('PRINTED CAP + MESH', PX(E5.xc), PZ(E5.proud + 4) + 3.5, { size: 5, color: CL, align: 'center' });
       txt('TRANSITION FLANGE', PX(E5.xc), PZ(-d - E5.proud - 4) - 1.5, { size: 5, color: CL, align: 'center' });
       // dims
       dimH(PX(0), PX(xs0), PZ(-d - E5.proud) - 5.5, PZ(-d), PZ(-d - E5.proud), f0(xs0), { size: 6 });
@@ -746,8 +746,8 @@ function makeFabPdf(jsPDF, D) {
         'Coat inside and out with the frame.',
         'Clear area 12 000 sq mm (about 68 % of Ø150).',
         'Printed parts (ASA): transition inside on an',
-        'EPDM cord; cowl outside on silicone, outlet',
-        'facing down with stainless insect mesh.',
+        'EPDM cord; outlet cap outside on silicone,',
+        'stainless insect mesh; the air goes straight out.',
       ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
     }
     if (D.rivnuts.fromTop) {

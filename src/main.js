@@ -136,7 +136,7 @@ const KINDS = {
   coil: { name: 'Immersion chiller coil', dims: 'Ø330 × 300' },
   colossus: { name: 'KegLand Coolossus G2 counterflow chiller', dims: 'Ø280 × 280 coil, camlock wort ports, garden-hose water ports' },
   riptide: { name: 'Blichmann RipTide pump', dims: '272 × 140 × 147' },
-  pan: { name: 'Steam pan', dims: '530 × 325 × 150' },
+  pan: { name: 'Stainless pans', dims: 'A couple of rectangular brew-tool pans, about 530 × 325. Loose: they move around' },
   reel: { name: 'Extension reel, 25 m, blue', dims: 'Ø280 × 371 high' },
 };
 
@@ -1821,7 +1821,9 @@ const BUILD = {
     g.add(box(t, H, Wd, MAT.ss, -L / 2, H / 2, 0));
     g.add(box(L + 0.02, 0.004, 0.012, MAT.ss, 0, H, Wd / 2 + 0.006));
     g.add(box(L + 0.02, 0.004, 0.012, MAT.ss, 0, H, -Wd / 2 - 0.006));
-    return g;
+    const g2 = g.clone(); g2.position.set(0.012, 0.022, 0); g2.rotation.y = 0.04; // a second pan nested in the first
+    const out = new THREE.Group(); out.add(g, g2);
+    return out;
   },
   reel() {
     const g = new THREE.Group();
@@ -2681,6 +2683,7 @@ function buildUBeam(L, grp) {
   grp.add(g);
 }
 
+let exhaustPath = null;
 function exhaustOn() { return (cfg.exhaust?.route || 'none') !== 'none' && cfg.shutter.mount === 'face'; }
 // outer box of the exhaust sleeve in leg 2 (world, metres)
 function exhaustSleeve(L) {
@@ -2717,52 +2720,57 @@ function loftRoundToRect(ca, r, cb, w, h, mat, n = 64, m = 24) {
 }
 function buildExhaust() {
   clearGroup(G.exhaust);
+  exhaustPath = null;
   const L = layout;
   if (!L || !exhaustOn() || !L.uBeam || !L.dumpJamb) return;
   const { W, H } = dimsM();
   const pvc = cfg.exhaust.route === 'pvc';
-  // DN150 PVC is 160 OD. The flex is Ø150 semi-rigid aluminium (about 156 over the ribs): insulated flex (~200) will
-  // not fit beside the top keg, which sits only ~70 mm under the ceiling right below the vent
-  const r = pvc ? 0.080 : 0.078;
+  const r = pvc ? 0.080 : 0.100;           // DN150 PVC is 160 OD; Ø150 insulated flex is about 200 over its lagging
   const S = exhaustSleeve(L);
   const grp = new THREE.Group();
-  const xv = W - EXH.ventX, zv = EXH.ventZ, g = EXH.grille;
+  const xv = W - EXH.ventX, zv = EXH.ventZ;
   const xr = W - r - 0.013;                 // run centreline, 13 mm off the brick
   const yA = H - 0.008 - r - 0.004;         // pipe top 12 mm under the ceiling
-  const zB = zv + g / 2 + 0.02;             // round spigot face on the ceiling boot
   const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
-  const yAt = (z) => yA - Math.max(0, z - zB) * EXH.fall; // 1° fall towards the outlet
-  // printed ceiling boot over the old grille opening: a flat 50 mm plenum (the top keg is right underneath),
-  // running sideways to the brick where it deepens into a round spigot pointing forward
-  {
-    const flatY = H - 0.05, deepX = xr - r - 0.006, z0 = zv - g / 2 - 0.012, z1 = zB;
-    const parts = [
-      [xv - g / 2 - 0.012, flatY, z0, deepX, H, z1],
-      [deepX, yAt(zB) - r - 0.006, z0, W - 0.004, H, z1 - 0.004],
-    ];
-    for (const q of parts) {
-      const m = boxAt(...q, MAT.asa);
-      tip(m, 'Ceiling boot', `Printed (ASA or PETG) in place of the ~170 mm grille: screws up through the plasterboard into the grille's old frame or a nogging, with a Ø150 spigot up into the bathroom duct (foil-taped). A 50 mm deep flat plenum clears the top keg, then it deepens beside the brick into a ${pvc ? 'Ø160 socket for the PVC' : 'Ø150 spigot for the flex'}, facing forward`);
-      grp.add(m);
-    }
-    grp.add(tip(cylBetween(r + 0.007, V(xr, yAt(zB), zB - 0.004), V(xr, yAt(zB), zB + 0.05), MAT.asa, 48), 'Ceiling boot socket', pvc ? 'Takes the Ø160 PVC' : 'Ø150 spigot inside the flex, band-clamped'));
-  }
-  const z0 = zB + 0.05;
-  const runLen = zT - z0;
+  const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
+  // ceiling adaptor plate in place of the grille
+  const plate = boxAt(xv - 0.1, H - 0.008, zv - 0.1, xv + 0.1, H, zv + 0.1, MAT.asa);
+  tip(plate, 'Ceiling adaptor plate', `Replaces the ~170 mm grille: a 200 mm square plate (print it in ASA or PETG) screwed up into the grille's old frame or a nogging, with a Ø150 spigot up into the bathroom duct (foil-taped) and ${pvc ? 'a Ø160 socket below for the PVC bend' : 'a Ø150 spigot below for the flex'}`);
+  grp.add(plate);
+  const zOff0 = zv + r + 0.12, dx = Math.abs(xr - xv), zOff1 = zOff0 + dx;  // 45° step across to the brick
+  const P = [V(xv, H - 0.008, zv), V(xv, yAt(zv), zv), V(xv, yAt(zOff0), zOff0), V(xr, yAt(zOff1), zOff1), V(xr, yAt(zT), zT)];
+  const runLen = (zT - zv) + dx * (Math.SQRT2 - 1) + (H - yA);
+  let path;
   if (pvc) {
-    const seg = cylBetween(r, V(xr, yAt(z0), z0), V(xr, yAt(zT), zT), MAT.pvc, 48);
-    tip(seg, 'PVC exhaust pipe', `DN150 DWV PVC (Ø160 OD), one straight ${(runLen).toFixed(2)} m length from the ceiling boot to the transition, 13 mm off the brick and falling 1° (about ${Math.round((yAt(z0) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets with silicone, so it can come out for cleaning`);
-    grp.add(seg);
+    for (let i = 0; i + 1 < P.length; i++) {
+      const seg = cylBetween(r, P[i], P[i + 1], MAT.pvc, 48);
+      tip(seg, 'PVC exhaust pipe', `DN150 DWV PVC (Ø160 OD), solvent-welded: an 88° bend off the ceiling plate, two 45° bends to step across to the brick, then a straight run 13 mm off the brick, falling 1° (about ${Math.round((yAt(zv) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. About ${runLen.toFixed(1)} m of pipe`);
+      grp.add(seg);
+    }
+    for (const q of P.slice(1, 4)) {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(r * 1.08, 32, 16), MAT.pvc);
+      f.position.copy(q); tip(f, 'PVC bend', 'DN150 DWV bend, solvent-welded'); grp.add(f);
+    }
+    for (const [a, b] of [[P[1], P[2]], [P[2], P[3]], [P[3], P[4]], [P[3], P[2]], [P[2], P[1]]]) {
+      const d = new THREE.Vector3().subVectors(b, a).normalize();
+      grp.add(cylBetween(r * 1.07, a.clone().addScaledVector(d, r * 0.9), a.clone().addScaledVector(d, r * 0.9 + 0.06), MAT.pvc, 48));
+    }
+    path = P;
   } else {
-    const pts = [V(xr, yAt(z0 - 0.04), z0 - 0.04)];
-    let prev = z0;
-    for (let z = z0 + 0.45; z < zT - 0.25; z += 0.9) { const mz = (prev + z) / 2; pts.push(V(xr, yAt(mz) - 0.012, mz), V(xr, yAt(z), z)); prev = z; }
-    pts.push(V(xr, yAt((prev + zT) / 2) - 0.008, (prev + zT) / 2), V(xr, yAt(zT), zT));
-    const duct = tube(pts, r, MAT.foil, 200, 28);
-    tip(duct, 'Flexible duct', `Ø150 semi-rigid aluminium flex, ${(runLen).toFixed(2)} m, pulled taut between the corner clamps and falling about 1° towards the leg so condensation drains out. Band-clamped and foil-taped onto the printed spigots at each end. Uninsulated: insulated flex (about 200 over the lagging) does not fit beside the top keg`);
+    // insulated flex: smooth bends, a little sag between the corner clamps
+    const pts = [P[0], V(xv, yAt(zv) + 0.04, zv + 0.06), V(xv, yAt(zv + 0.2), zv + 0.2), V((xv + xr) / 2, yAt((zOff0 + zOff1) / 2), (zOff0 + zOff1) / 2), V(xr, yAt(zOff1 + 0.12), zOff1 + 0.12)];
+    let prev = zOff1 + 0.12;
+    for (let z = zOff1 + 0.45; z < zT - 0.25; z += 0.9) { const mz = (prev + z) / 2; pts.push(V(xr, yAt(mz) - 0.015, mz), V(xr, yAt(z), z)); prev = z; }
+    pts.push(V(xr, yAt((prev + zT) / 2) - 0.01, (prev + zT) / 2), V(xr, yAt(zT), zT));
+    const duct = tube(pts, r, MAT.foil, 240, 28);
+    tip(duct, 'Insulated flexible duct', `Ø150 insulated flex (about 200 over the lagging, which keeps the bathroom air from condensing in the nook), about ${runLen.toFixed(1)} m, pulled taut between the corner clamps and falling about 1° towards the leg. Band-clamped and foil-taped onto the printed spigots at each end`);
     grp.add(duct);
-    for (const z of [z0 - 0.02, zT - 0.03]) grp.add(tip(cylBetween(r + 0.003, V(xr, yAt(z), z - 0.008), V(xr, yAt(z), z + 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end'));
+    const c = new THREE.CatmullRomCurve3(pts);
+    for (const t of [0.004, 0.996]) { const q = c.getPointAt(t), d = c.getTangentAt(t); grp.add(tip(cylBetween(r + 0.003, q.clone().addScaledVector(d, -0.008), q.clone().addScaledVector(d, 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end')); }
+    path = c.getSpacedPoints(120);
   }
+  exhaustPath = { pts: path, r };
+  const z0 = zOff1;
   // corner clamps along the run (the quarter clamps; type and fixings to suit)
   for (let z = z0 + 0.45; z < zT - 0.25; z += 0.9) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(r + 0.004, 0.004, 8, 40), MAT.ssDull);
@@ -3095,7 +3103,17 @@ function runChecks() {
   // Bathroom exhaust
   if ((cfg.exhaust?.route || 'none') === 'none') add('warn', 'The ceiling vent is a bathroom exhaust. Left as it is, it blows into the nook once the shutter is down: duct it outside (Equipment → Bathroom exhaust).');
   else if (cfg.shutter.mount !== 'face') add('warn', 'The exhaust route goes out through the U frame\'s brick-side leg, which only exists with option C.');
-  else add('ok', `Bathroom exhaust ducted outside in ${cfg.exhaust.route === 'pvc' ? 'DN150 PVC' : 'Ø150 insulated flex'}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to a downturned cowl. Nothing reaches the nook or the inside of the leg.`);
+  else if (exhaustPath) {
+    const hit = [];
+    for (const it of cfg.items) {
+      const g = itemGroups[it.id];
+      if (!g) continue;
+      const bb = new THREE.Box3().setFromObject(g);
+      if (exhaustPath.pts.some((q) => bb.distanceToPoint(q) < exhaustPath.r - 0.002)) hit.push(KINDS[it.kind]?.name || it.kind);
+    }
+    if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route === 'pvc' ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
+  }
+  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${cfg.exhaust.route === 'pvc' ? 'DN150 PVC' : 'Ø150 insulated flex'}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to a downturned cowl. Nothing reaches the nook or the inside of the leg.`);
   // Ventilation reminder
   add('info', 'With the shutter down the nook has no airflow. Never run the gas burner with it closed, and give the glycol chiller and fermenters somewhere to vent (a vented slat row or leave it 100 mm up).');
   renderIssues();

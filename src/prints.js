@@ -317,6 +317,36 @@ function smoothRings(path, M, N, frame, shape, tOf) {
 }
 
 // rings from an analytic model's at(u) → { C, T, Wd, Hd, a, b, n } and wall(u): the agents' contract
+/* a rounded rectangle with CIRCULAR corners: half-extents a (across) and b, corner radius rc ≤ min(a, b) (rc = a = b is a
+   circle). rrAt gives the point and the inward normal at arc length s, measured anticlockwise from the top centre (+y)
+   towards −x — the same start and direction as seRing at phase π/2 — so its rings line up with every other ring here. */
+function rrAt(a, b, rc, s) {
+  rc = Math.min(rc, a, b);
+  const ea = Math.max(0, a - rc), eb = Math.max(0, b - rc), q = (Math.PI * rc) / 2, P = 4 * ea + 4 * eb + 4 * q;
+  s = ((s % P) + P) % P;
+  const arc = (cx, cy, th0, d) => { const th = th0 + (rc > 0 ? d / rc : 0); return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), -Math.cos(th), -Math.sin(th)]; };
+  if (s < ea) return [-s, b, 0, -1]; s -= ea;
+  if (s < q) return arc(-ea, eb, Math.PI / 2, s); s -= q;
+  if (s < 2 * eb) return [-a, eb - s, 1, 0]; s -= 2 * eb;
+  if (s < q) return arc(-ea, -eb, Math.PI, s); s -= q;
+  if (s < 2 * ea) return [-ea + s, -b, 0, 1]; s -= 2 * ea;
+  if (s < q) return arc(ea, -eb, 1.5 * Math.PI, s); s -= q;
+  if (s < 2 * eb) return [a, -eb + s, -1, 0]; s -= 2 * eb;
+  if (s < q) return arc(ea, eb, 0, s); s -= q;
+  return [ea - s, b, 0, -1];
+}
+const rrPerim = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * (a - rc) + 4 * (b - rc) + 2 * Math.PI * rc; };
+const rrArea = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * a * b - (4 - Math.PI) * rc * rc; };
+// N points evenly by arc length in the plane (Wd, Hd) about C; bump(x, y) pushes a point inwards (crush ribs)
+function rrRing(C, Wd, Hd, a, b, rc, N, bump) {
+  const P = rrPerim(a, b, rc), out = [];
+  for (let k = 0; k < N; k++) {
+    const [x, y, nx, ny] = rrAt(a, b, rc, (k / N) * P), h = bump ? bump(x, y) : 0, X = x + nx * h, Y = y + ny * h;
+    out.push([C[0] + Wd[0] * X + Hd[0] * Y, C[1] + Wd[1] * X + Hd[1] * Y, C[2] + Wd[2] * X + Hd[2] * Y]);
+  }
+  return out;
+}
+
 function ringsFromModel(model, M, N, phase) {
   const F = [], inner = [], outer = [], rep = [];
   for (let i = 0; i <= M; i++) {
@@ -325,11 +355,12 @@ function ringsFromModel(model, M, N, phase) {
     const e = 1e-3, qa = model.at(Math.max(0, u - e)), qb = model.at(Math.min(1, u + e));
     const K = vmul(vsub(qb.T, qa.T), 1 / (model.L * (Math.min(1, u + e) - Math.max(0, u - e))));
     F.push({ C: q.C, T: q.T, Wd: q.Wd, Hd: q.Hd, K });
-    inner.push(seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
-    outer.push(seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
+    const rr = q.rc != null; // rounded rectangles with circular corners (the black model), else superellipses
+    inner.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a, q.b, q.rc, N) : seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
+    outer.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.rc + t, N) : seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
     const ka = Math.hypot(...K), Nk = ka > 1e-6 ? vmul(K, 1 / ka) : [0, 0, 0];
     const dep = 2 * Math.hypot(q.a * vdot(Nk, q.Wd), q.b * vdot(Nk, q.Hd));
-    rep.push({ s: u * model.L, area: seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
+    rep.push({ s: u * model.L, area: q.rc != null ? rrArea(q.a, q.b, q.rc) : seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
       floor: Math.min(...inner[i].map((pt) => pt[1])), top: Math.max(...outer[i].map((pt) => pt[1])), Hy: q.Hd[1] });
   }
   return { F, inner, outer, report: rep };
@@ -472,8 +503,10 @@ function assembleTransition(p, D, centreAt, extra) {
   B.annulus(D.outer[M], F0, [0, 0, -1]);
   B.strip(F0, F1, 1);
   const Z = (z) => [cx, cy, z];
-  const S0 = seRing(Z(zF1), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2), S1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2);
-  const I1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], wI, hI, nS, N, Math.PI / 2);
+  // the spigot through the sleeve: circular corners like the steel (sleeve bore R4 less 0.5 clearance → R3.5; its bore R1.5)
+  const spR = p.spigotRc ?? 0.0035, X1 = [1, 0, 0], Y1 = [0, 1, 0];
+  const S0 = rrRing(Z(zF1), X1, Y1, spW, spH, spR, N), S1 = rrRing(Z(zS), X1, Y1, spW, spH, spR, N);
+  const I1 = rrRing(Z(zS), X1, Y1, wI, hI, Math.max(0.0005, spR - tSp), N);
   B.annulus(F1, S0, [0, 0, 1]);
   B.strip(S0, S1, 1);
   B.annulus(S1, I1, [0, 0, 1]);
@@ -526,10 +559,12 @@ function capSolid(p) {
   };
   const ramp = (f) => (x, y) => ribs(x, y) * f;
   const zs = zEnd, zb = zs - depth, zf = zs + front, zr = zf - reb;
-  const R = (z, a, b, bump) => seRingArc(cx, cy, z, a, b, n, N, bump);
-  const Ob = R(zb, ka + t, kb + t), Of = R(zf, ka + t, kb + t);
-  const Km = R(zb, ka + 0.0006, kb + 0.0006), K1 = R(zb + 0.0008, ka, kb), K2 = R(zb + 0.003, ka, kb, ramp(1)), Ks = R(zs, ka, kb, ramp(1));
-  const Bs = R(zs, ia, ib), Br = R(zr, ia, ib), Rr = R(zr, ia + rebW, ib + rebW), Rf = R(zf, ia + rebW, ib + rebW);
+  // circular corners like the spigot it sits on (R3.5 outside → socket R3.65, outer R6.15 like the sleeve's R6, bore R1.5)
+  const kr = (p.spigotRc ?? 0.0035) + clr, br = p.boreRc ?? 0.0015;
+  const R = (z, a, b, rc, bump) => rrRing([cx, cy, z], [1, 0, 0], [0, 1, 0], a, b, rc, N, bump);
+  const Ob = R(zb, ka + t, kb + t, kr + t), Of = R(zf, ka + t, kb + t, kr + t);
+  const Km = R(zb, ka + 0.0006, kb + 0.0006, kr + 0.0006), K1 = R(zb + 0.0008, ka, kb, kr), K2 = R(zb + 0.003, ka, kb, kr, ramp(1)), Ks = R(zs, ka, kb, kr, ramp(1));
+  const Bs = R(zs, ia, ib, br), Br = R(zr, ia, ib, br), Rr = R(zr, ia + rebW, ib + rebW, br + rebW), Rf = R(zf, ia + rebW, ib + rebW, br + rebW);
   // every ring runs anticlockwise seen from +z, so the winding is fixed by construction (the generic strip/annulus pick
   // it per triangle from the centroid, which is fragile on the rib flanks of a section this tall and thin)
   const B = new SolidBuilder();
@@ -546,7 +581,7 @@ function capSolid(p) {
   flat(Rr, Br, true);                     // rebate floor: the mesh sits here
   wall(Rr, Rf, false);                    // rebate edge
   flat(Of, Rf, true);                     // front face
-  B.cap = { zb, zs, zf, zr, outer: [2 * (ka + t), 2 * (kb + t)], bore: [2 * ia, 2 * ib], rebate: [2 * (ia + rebW), 2 * (ib + rebW)], cx, cy, area: seK(n) * ia * ib, ribs: 2 * ribsY.length + 2, interference: ribH - clr };
+  B.cap = { zb, zs, zf, zr, outer: [2 * (ka + t), 2 * (kb + t)], bore: [2 * ia, 2 * ib], rebate: [2 * (ia + rebW), 2 * (ib + rebW)], cx, cy, area: rrArea(ia, ib, br), boreRc: br, ribs: 2 * ribsY.length + 2, interference: ribH - clr };
   return B;
 }
 

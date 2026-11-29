@@ -77,7 +77,11 @@ function xl_support(a, b, n, cx, cy) {
   const m = n / (n - 1), s = Math.pow(Math.abs(a * cx), m) + Math.pow(Math.abs(b * cy), m);
   return s > 0 ? Math.pow(s, 1 / m) : 0;
 }
-function xl_section(a, b, n) { const A = xl_areaK(n) * a * b, P = xl_perimeter(a, b, n); return { A, P, Dh: (4 * A) / P }; }
+function xl_section(a, b, n, rc) {
+  // rc given: a rounded rectangle with circular corners (the black model and the slot since the R6-corner change)
+  if (rc != null) { const r = Math.min(rc, a, b), A = 4 * a * b - (4 - Math.PI) * r * r, P = 4 * (a - r) + 4 * (b - r) + 2 * Math.PI * r; return { A, P, Dh: (4 * A) / P }; }
+  const A = xl_areaK(n) * a * b, P = xl_perimeter(a, b, n); return { A, P, Dh: (4 * A) / P };
+}
 
 /* ---------------- correlations ---------------- */
 // Darcy friction factor: Colebrook–White (Newton on x = 1/√f from Swamee–Jain); laminar 64/Re; blend 2300–4000
@@ -151,7 +155,7 @@ function xl_screenZeta(f) { return 1.3 * (1 - f) + (1 / f - 1) ** 2; }
 function xl_v3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function xl_cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function xl_evalPoint(q, L, Kfd, env, rough, reCorr) {
-  const a = q.a, b = q.b, n = q.n || 2, sec = xl_section(a, b, n), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
+  const a = q.a, b = q.b, n = q.n || 2, sec = xl_section(a, b, n, q.rc), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
   const Re = (V * sec.Dh) / env.nu, f = xl_frictionF(Re, rough / sec.Dh);
   const K = q.K || Kfd;
   const kap = K ? Math.hypot(K[0], K[1], K[2]) : 0;
@@ -275,8 +279,8 @@ function exhaustLossModel(p) {
   }
   const secOf = (s, end) => {
     if (s.kind === 'pipe') return xl_section(s.D / 2, s.D / 2, 2);
-    if (s.kind === 'duct') { const q = s.at(end ? 1 : 0); return xl_section(q.a, q.b, q.n || 2); }
-    return xl_section(s.a, s.b, s.n || 2);
+    if (s.kind === 'duct') { const q = s.at(end ? 1 : 0); return xl_section(q.a, q.b, q.n || 2, q.rc); }
+    return xl_section(s.a, s.b, s.n || 2, s.rc);
   };
   const refSec = ref >= 0 ? secOf(segs[ref], 0) : secOf(segs[0], 0), Vref = env.Q / refSec.A, qRef = 0.5 * env.rho * Vref * Vref;
   const parts = [], stations = [], lumps = [], bendsOut = [], segRange = [];
@@ -314,7 +318,7 @@ function exhaustLossModel(p) {
       Object.assign(part, { minRD: R.minRD, uMinRD: R.uMinRD, turnDeg: R.turnDeg, areaIn: R.A0, areaOut: R.A1, shapeMode: R.A1 > R.A0 * 1.000001 ? 'diffusing' : R.A1 < R.A0 * 0.999999 ? 'contracting' : 'constant' });
       if (R.minRD < 0.5) notes.push(`'${part.name}': R/D ${R.minRD.toFixed(2)} at u = ${R.uMinRD.toFixed(2)} is below Idelchik's 0.5 (B1 extrapolated)`);
     } else if (s.kind === 'pipe' || s.kind === 'prism') {
-      const sec = s.kind === 'pipe' ? xl_section(s.D / 2, s.D / 2, 2) : xl_section(s.a, s.b, s.n || 2);
+      const sec = s.kind === 'pipe' ? xl_section(s.D / 2, s.D / 2, 2) : xl_section(s.a, s.b, s.n || 2, s.rc);
       const V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, Re = (V * sec.Dh) / env.nu;
       const flex = s.kind === 'pipe' && !!s.flex, rough = s.rough ?? (flex ? D.roughFlex : s.kind === 'pipe' ? D.roughPVC : D.roughPrint);
       const rc = flex ? Math.max(0, s.compression ?? 0) : 0, pdcf = flex ? 1 + (s.flexA ?? D.flexA) * rc : 1;
@@ -328,14 +332,14 @@ function exhaustLossModel(p) {
       by.friction += Pa;
       Object.assign(part, { D: s.D, Dh: sec.Dh, V, Re, f, rough, flex, compression: rc, pdcf, areaIn: sec.A, areaOut: sec.A });
     } else if (s.kind === 'screen') {
-      const sec = xl_section(s.a, s.b, s.n || 2), fo = s.open ?? meshOpen, V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
+      const sec = xl_section(s.a, s.b, s.n || 2, s.rc), fo = s.open ?? meshOpen, V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
       const ReW = ((V / fo) * (s.wire ?? meshWire)) / env.nu, kRe = reCorr ? xl_kReScreen(ReW) : 1, zeta = kRe * xl_screenZeta(fo), Pa = zeta * qd;
       lumps.push({ seg: k, name: part.name, kind: 'screen', sCum, Pa, K: Pa / qRef, zeta, open: fo, V, Vopen: V / fo, ReWire: ReW, kRe });
       by.screen += Pa; cumAll += Pa;
       Object.assign(part, { zeta, open: fo, V, Vopen: V / fo, ReWire: ReW, kRe, areaIn: sec.A, areaOut: sec.A });
       if (ReW < 50) notes.push(`mesh wire Reynolds number ${ReW.toFixed(0)} is below Idelchik's table (50): its factor is extrapolated`);
     } else if (s.kind === 'exit') {
-      const sec = xl_section(s.a, s.b, s.n || 2), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, al = s.alpha ?? exitAlpha, Pa = al * qd;
+      const sec = xl_section(s.a, s.b, s.n || 2, s.rc), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, al = s.alpha ?? exitAlpha, Pa = al * qd;
       lumps.push({ seg: k, name: part.name, kind: 'exit', sCum, Pa, K: Pa / qRef, V, alpha: al });
       by.exit += Pa; cumAll += Pa;
       Object.assign(part, { V, alpha: al, areaIn: sec.A, areaOut: sec.A });
@@ -405,7 +409,7 @@ function exhaustLossSegments(p, o) {
   if (!black || typeof black.at !== 'function' || !(black.L > 0)) return no('the black piece has no analytic model (at(u)): it is the built-in stand-in');
   if (!cap || !cap.bore || !(cap.zr > 0) || !g.S || !(g.zT > g.zE)) return no('needs geo (zE, zT, riPipe, S) and the outlet cap (bore, zr)');
   const fall = g.fall ?? Math.tan(Math.PI / 180), Lpipe = (g.zT - g.zE) * Math.hypot(1, fall);
-  const a = cap.bore[0] / 2, b = cap.bore[1] / 2, n = 10, Lsp = cap.zr - (g.S.z0 - 0.006);
+  const a = cap.bore[0] / 2, b = cap.bore[1] / 2, n = 10, rc = cap.boreRc ?? null, Lsp = cap.zr - (g.S.z0 - 0.006);
   const pr = o.roughPrint ?? xl_DEF.roughPrint, Dp = 2 * (g.riPipe ?? 0.0715);
   const segs = [
     { kind: 'pipe', name: 'Shoe inlet spigot', group: 'White piece', L: 0.033, D: 0.143, rough: pr },
@@ -418,9 +422,9 @@ function exhaustLossSegments(p, o) {
   else segs.push({ kind: 'pipe', name: route === 'pvc100' ? 'DN100 PVC' : 'DN150 PVC', L: Lpipe, D: Dp, rough: o.roughPVC ?? xl_DEF.roughPVC });
   segs.push(
     { kind: 'duct', name: 'Black piece', L: black.L, at: black.at, rough: pr },
-    { kind: 'prism', name: 'Spigot through the post', L: Lsp, a, b, n, rough: pr },
-    { kind: 'screen', name: 'Insect mesh', a, b, n },
-    { kind: 'exit', name: 'Outlet', a, b, n });
+    { kind: 'prism', name: 'Spigot through the post', L: Lsp, a, b, n, rc, rough: pr },
+    { kind: 'screen', name: 'Insect mesh', a, b, n, rc },
+    { kind: 'exit', name: 'Outlet', a, b, n, rc });
   return { ok: true, why: '', segments: segs, Lpipe, Lspigot: Lsp };
 }
 

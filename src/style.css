@@ -192,6 +192,9 @@ button.chip { cursor: pointer; }
 }
 .views button:hover, .runbar button:hover { background: var(--accent-soft); }
 .views button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.views button.orbit { padding-inline: 8px; line-height: 0; }
+.views button.orbit svg { width: 18px; height: 18px; display: block; }
+.views button.orbit[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .runbar { align-items: center; gap: 8px; padding: 4px 10px 4px 4px; }
 .runbar input[type="range"] { width: 140px; accent-color: var(--accent); }
 .runbar output { font: 500 12px var(--f-mono); min-width: 6ch; font-variant-numeric: tabular-nums; }

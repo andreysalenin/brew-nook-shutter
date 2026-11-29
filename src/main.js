@@ -188,7 +188,7 @@ function defaults() {
       { id: 'kegsFloor', kind: 'kegs4', show: false, on: 'floor', x: 1000, z: 880, along: 0, inset: 0, rot: 0 },
       { id: 'co2b', kind: 'co2', show: true, on: 'floor', x: 110, z: 800, along: 0, inset: 0, rot: 0 },
     ],
-    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false, focus: null },
+    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false, focus: null, orbitFree: false },
   };
 }
 
@@ -2488,16 +2488,17 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 wide slot
 // (240 tall for the Ø150 runs, 200 for DN100) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-// the slot's clear height follows the pipe: 240 for the Ø150 runs (as tall as the leg allows), 200 for DN100, so the
-// slot's area is about the pipe's (the black piece then only reshapes the air, it doesn't slow it down)
-const SLOT_H = { pvc: 0.240, flex: 0.240, pvc100: 0.200 };
+// the slot's clear height per route: 240 for all three (as tall as the leg allows). DN100 was tried at 200 (slot ≈ pipe
+// area); the loss budget showed the bigger outlet is 3.2 Pa cheaper (mesh and exit), so it is back at 240. Corners are
+// circular, like the RHS: sleeve R6 outside / R4 bore, printed spigot R3.5 outside / R1.5 bore
+const SLOT_H = { pvc: 0.240, flex: 0.240, pvc100: 0.240 };
 const PIPE_BORE_MM2 = { pvc: Math.PI * 76.8 ** 2, pvc100: Math.PI * 51.8 ** 2, flex: Math.PI * 71.5 ** 2 };
 const mmS = (v) => Math.round(v * 1000);
 const wallRuleTxt = () => (cfg.exhaust?.topFree !== false ? 'keep its sides and floor moving one way' : 'keep every wall moving one way');
 const slotTxt = () => `${mmS(EXH.slotW)} × ${mmS(EXH.slotH)}`;
 // the air's own passage through the leg: the black piece's spigot bore inside the sleeve (0.5 mm clearance, 2 mm walls)
-const airAreaMM2 = () => seK(10) * ((EXH.slotW - 0.001) / 2 - 0.002) * ((EXH.slotH - 0.001) / 2 - 0.002) * 1e6;
-const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, get slotH() { return SLOT_H[cfg?.exhaust?.route] ?? 0.240; }, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, stub: 0.013, fall: Math.tan(PI / 180) };
+const airAreaMM2 = () => rrArea((EXH.slotW - 0.001) / 2 - 0.002, (EXH.slotH - 0.001) / 2 - 0.002, 0.0015) * 1e6;
+const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, get slotH() { return SLOT_H[cfg?.exhaust?.route] ?? 0.240; }, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, stub: 0.013, sleeveR: 0.006, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -2868,7 +2869,7 @@ function buildExhaust() {
   // the black piece: the analytic model from agents/black (falls back to the built-in sweep if it is missing or infeasible)
   let trModel = null, blackShort = null;
   if (typeof slotTransitionModel === 'function') {
-    const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 };
+    const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, rc: 0.0015, n: 10 };
     const topFree = cfg.exhaust.topFree !== false;
     const mk = (Lb) => slotTransitionModel({ W, H, zv, zT: zF - Lb, route: cfg.exhaust.route, Lb, gap: H - (yA + r), fall: EXH.fall, slot, topFree });
     try {
@@ -2977,7 +2978,7 @@ function buildLossHeat(Lr, k) {
   }
   const cap = k.cwB.cap, spig = Lr.parts.find((p) => p.kind === 'prism');
   if (spig) {
-    const c = heatColor(dens(spig.name, 0.5) / top), ring = (z) => seRing([cap.cx, cap.cy, z], [1, 0, 0], [0, 1, 0], cap.bore[0] / 2, cap.bore[1] / 2, 10, 96, PI / 2);
+    const c = heatColor(dens(spig.name, 0.5) / top), ring = (z) => rrRing([cap.cx, cap.cy, z], [1, 0, 0], [0, 1, 0], cap.bore[0] / 2, cap.bore[1] / 2, 0.0015, 192);
     add(ringSurface([ring(k.S.z0 - 0.006), ring(cap.zr)], [c, c]), spig.name);
   }
   // the parts' totals, where they happen
@@ -3080,13 +3081,21 @@ function buildDumpJamb(L, grp) {
   if (j.rhs && L.uBeam && exhaustOn()) {
     // exhaust sleeve: 2 mm 316 folded to 54 × 244 outside, 10 proud of each face, seal-welded all round both faces
     const S = exhaustSleeve(L), t = EXH.wall;
-    for (const [x0, y0, x1, y1] of [[S.x0, S.y0, S.x1, S.y0 + t], [S.x0, S.y1 - t, S.x1, S.y1], [S.x0, S.y0, S.x0 + t, S.y1], [S.x1 - t, S.y0, S.x1, S.y1]]) {
-      const m = boxAt(x0, y0, S.z0, x1, y1, S.z1, fin);
-      tip(m, 'Exhaust sleeve', `2 mm 316 folded and seam-welded, ${mmS(EXH.slotW + 2 * EXH.wall)} × ${mmS(EXH.slotH + 2 * EXH.wall)} outside (${slotTxt()} clear), ${Math.round((S.z1 - S.z0) * 1000)} long: through both faces of this leg, 10 proud each side, seal-welded all round so the bathroom air never reaches the inside of the leg. Top ${Math.round(EXH.top * 1000)} mm below DATUM 0, centred ${Math.round(EXH.xc * 1000)} mm off the brick. Welded with the frame, before coating`);
+    const rrShape = (w, hh, r, cx, cy, sh = new THREE.Shape()) => { const x0 = cx - w / 2, y0 = cy - hh / 2, x1 = cx + w / 2, y1 = cy + hh / 2; sh.moveTo(x0 + r, y0); sh.lineTo(x1 - r, y0); sh.absarc(x1 - r, y0 + r, r, -PI / 2, 0); sh.lineTo(x1, y1 - r); sh.absarc(x1 - r, y1 - r, r, 0, PI / 2); sh.lineTo(x0 + r, y1); sh.absarc(x0 + r, y1 - r, r, PI / 2, PI); sh.lineTo(x0, y0 + r); sh.absarc(x0 + r, y0 + r, r, PI, 1.5 * PI); return sh; };
+    const scx = (S.x0 + S.x1) / 2, scy = (S.y0 + S.y1) / 2, sw = S.x1 - S.x0, sh = S.y1 - S.y0;
+    const outerSh = rrShape(sw, sh, EXH.sleeveR, scx, scy);
+    outerSh.holes.push(rrShape(sw - 2 * t, sh - 2 * t, EXH.sleeveR - t, scx, scy, new THREE.Path()));
+    const sg = new THREE.ExtrudeGeometry(outerSh, { depth: S.z1 - S.z0, bevelEnabled: false, curveSegments: 6 });
+    sg.translate(0, 0, S.z0);
+    {
+      const m = new THREE.Mesh(sg, fin); m.castShadow = m.receiveShadow = true;
+      tip(m, 'Exhaust sleeve', `2 mm 316 folded and seam-welded, ${mmS(EXH.slotW + 2 * EXH.wall)} × ${mmS(EXH.slotH + 2 * EXH.wall)} outside with R${mmS(EXH.sleeveR)} corners like the RHS (${slotTxt()} clear, R${mmS(EXH.sleeveR - EXH.wall)}), ${Math.round((S.z1 - S.z0) * 1000)} long: through both faces of this leg, 10 proud each side, seal-welded all round so the bathroom air never reaches the inside of the leg. Top ${Math.round(EXH.top * 1000)} mm below DATUM 0, centred ${Math.round(EXH.xc * 1000)} mm off the brick. Welded with the frame, before coating`);
       post.add(m);
     }
     // the dark bore
-    post.add(boxAt(S.x0 + t, S.y0 + t, S.z0 + 0.004, S.x1 - t, S.y1 - t, S.z1 - 0.004, MAT.slotVoid));
+    const vg = new THREE.ExtrudeGeometry(rrShape(sw - 2 * t - 0.0004, sh - 2 * t - 0.0004, EXH.sleeveR - t - 0.0002, scx, scy), { depth: S.z1 - S.z0 - 0.008, bevelEnabled: false, curveSegments: 6 });
+    vg.translate(0, 0, S.z0 + 0.004);
+    post.add(new THREE.Mesh(vg, MAT.slotVoid));
   }
   if (j.rhs && L.uBeam) post.userData.uframe = true;
   grp.add(post);
@@ -3531,7 +3540,7 @@ function fabData() {
     exhaust: exhaustOn() ? {
       route: cfg.exhaust.route, xc: mm1(EXH.xc), slotW: mm1(EXH.slotW), slotH: mm1(EXH.slotH), wall: mm1(EXH.wall),
       outerW: mm1(EXH.slotW + 2 * EXH.wall), outerH: mm1(EXH.slotH + 2 * EXH.wall), top: mm1(EXH.top),
-      proud: mm1(EXH.proud), len: mm1(j.z1 - j.z0 + 2 * EXH.proud), boreArea: Math.round(PIPE_BORE_MM2[cfg.exhaust.route] || 0), airArea: Math.round(airAreaMM2()), hole: [mm1(EXH.slotW + 2 * EXH.wall) + 1, mm1(EXH.slotH + 2 * EXH.wall) + 1],
+      proud: mm1(EXH.proud), len: mm1(j.z1 - j.z0 + 2 * EXH.proud), boreArea: Math.round(PIPE_BORE_MM2[cfg.exhaust.route] || 0), airArea: Math.round(airAreaMM2()), rOut: mm1(EXH.sleeveR), hole: [mm1(EXH.slotW + 2 * EXH.wall) + 1, mm1(EXH.slotH + 2 * EXH.wall) + 1],
     } : null,
     openingW: cfg.nook.width,
     width, top: mm1(b.y1 - yR), slabStepL: mm1(yL - yR), plateT,
@@ -4245,7 +4254,7 @@ function goView(name, instant = false) {
   for (const [k, val] of Object.entries(v.cut || {})) if (cfg.view[k] !== val) { cfg.view[k] = val; changed = true; }
   if (changed) { schedule('room'); syncers.forEach((s) => s()); }
   activeView = name;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === name)));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === name)));
   const toTgt = V(...v.tgt);
   const toPos = V(...v.pos);
   // pull back on tall, narrow screens so the nook still fits
@@ -4313,13 +4322,29 @@ function buildModeButtons() {
 }
 function buildViewButtons() {
   const nav = document.getElementById('views');
+  // free orbit: by default the camera stops at the horizon (it can't go below the floor's level and look up); this
+  // lets it swing right over, top to bottom. Orange when on.
+  const ob = h('button', { type: 'button', class: 'orbit', id: 'orbitBtn', onclick: () => { cfg.view.orbitFree = !cfg.view.orbitFree; applyOrbit(); save(); } });
+  ob.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M3 12h18" stroke-width="1.3" stroke-dasharray="2 2.2" opacity=".75"/>'
+    + '<path d="M15.6 4.4A8.2 8.2 0 1 0 19.9 15.8"/><path d="M15.2 1.6l.6 2.9-2.9.7"/></svg>';
   nav.replaceChildren(...Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) =>
-    h('button', { type: 'button', 'data-v': k, 'aria-pressed': String(k === activeView), onclick: () => goView(k) }, v.label)));
+    h('button', { type: 'button', 'data-v': k, 'aria-pressed': String(k === activeView), onclick: () => goView(k) }, v.label)), ob);
+  applyOrbit();
+}
+function applyOrbit() {
+  const free = !!cfg.view.orbitFree;
+  controls.minPolarAngle = free ? 1e-3 : 0;
+  controls.maxPolarAngle = free ? PI - 1e-3 : PI * 0.5;
+  controls.update();
+  const b = document.getElementById('orbitBtn');
+  if (b) { const t = free ? 'Free orbit is on: the camera swings right over, above and below. Click to stop it at the horizon again' : 'Free orbit: let the camera swing right over, above and below the horizon'; b.setAttribute('aria-pressed', String(free)); b.setAttribute('aria-label', t); b.title = t; }
+  needsRender = true;
 }
 controls.addEventListener('start', () => {
   tween = null;
   activeView = null;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
 });
 
 /* =====================================================================
@@ -4400,7 +4425,7 @@ renderer.domElement.addEventListener('dblclick', (ev) => {
   const dist = Math.min(camera.position.distanceTo(controls.target), 0.9);
   const toPos = p.point.clone().addScaledVector(dir, dist);
   activeView = null;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (reduceMotion) { camera.position.copy(toPos); controls.target.copy(p.point); controls.update(); requestRender(); return; }
   tween = { t0: performance.now(), dur: 550, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt: p.point };
 });

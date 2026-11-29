@@ -264,7 +264,7 @@ function makeFabPdf(jsPDF, D) {
     if (D.exhaust) {
       // exhaust sleeve (item 12) through H5 near the top of leg 2
       const X0 = RL.x1 - D.exhaust.xc - D.exhaust.outerW / 2, Y1 = top - D.exhaust.top, Y0 = Y1 - D.exhaust.outerH;
-      pen(MED, BLUE); fill([228, 236, 248]); doc.rect(E.X(X0), E.Y(Y1), D.exhaust.outerW * s1, D.exhaust.outerH * s1, 'FD'); pen(THIN, INK);
+      pen(MED, BLUE); fill([228, 236, 248]); doc.roundedRect(E.X(X0), E.Y(Y1), D.exhaust.outerW * s1, D.exhaust.outerH * s1, D.exhaust.rOut * s1, D.exhaust.rOut * s1, 'FD'); pen(THIN, INK);
       balloon(12, E.X(RL.x0) - 12, E.Y(Y0) + 14, E.X(X0 + D.exhaust.outerW / 2), E.Y(Y0));
       txt('H5 exhaust slot: sheet 3, detail F', E.X(RL.x0) - 17, E.Y(Y0) + 15, { size: 5.6, color: BLUE, align: 'right' });
     }
@@ -314,7 +314,7 @@ function makeFabPdf(jsPDF, D) {
       ['9', 'M6 rivnut, 316, flanged', 'fit after coating', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length)],
       ['10', 'M10 anchor, 316 (by installer)', '80 embed', '4'],
       ['11', '14g × 100 batten screw, 316 (inst.)', 'into joists', String(D.tabs.list.length * 2)],
-      ...(D.exhaust ? [['12', `Exhaust sleeve, ${D.exhaust.wall} thk, folded + seam`, `${D.exhaust.outerW} × ${D.exhaust.outerH} × ${f0(D.exhaust.len)}`, '1']] : []),
+      ...(D.exhaust ? [['12', `Exhaust sleeve, ${D.exhaust.wall} thk, folded + seam, R${D.exhaust.rOut} corners`, `${D.exhaust.outerW} × ${D.exhaust.outerH} × ${f0(D.exhaust.len)}`, '1']] : []),
     ];
     pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7 + rows.length * 5.6);
     fill(SOFT); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7, 'F'); pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7);
@@ -675,7 +675,7 @@ function makeFabPdf(jsPDF, D) {
       }
       if (g.pass && D.exhaust) {
         const E5 = D.exhaust, xa = g.w - E5.xc - E5.outerW / 2, y1 = g.h - E5.top, y0 = y1 - E5.outerH, xi = V0.X(g.w) + 8;
-        pen(MED, BLUE); fill([228, 236, 248]); doc.rect(V0.X(xa), V0.Y(y1), E5.outerW * s, E5.outerH * s, 'FD'); pen(THIN, INK);
+        pen(MED, BLUE); fill([228, 236, 248]); doc.roundedRect(V0.X(xa), V0.Y(y1), E5.outerW * s, E5.outerH * s, E5.rOut * s, E5.rOut * s, 'FD'); pen(THIN, INK);
         for (const [yy, d] of [[y1, E5.top], [y0, E5.top + E5.outerH]]) {
           pen(THIN, BLUE); ln(V0.X(xa + E5.outerW), V0.Y(yy), xi, V0.Y(yy)); pen(THIN, INK);
           txt(`H5 ${f0(d)}`, xi + 1, V0.Y(yy) + 1.1, { size: 6, color: BLUE });
@@ -738,8 +738,9 @@ function makeFabPdf(jsPDF, D) {
       const nx = 322;
       [
         `Item 12: ${E5.wall} thk 316, folded and seam-welded,`,
-        `${E5.outerW} × ${E5.outerH} outside (${E5.slotW} × ${E5.slotH} clear), ${f0(E5.len)} long.`,
-        `H5: ${E5.hole[0]} × ${E5.hole[1]} through BOTH walls of leg 2,`,
+        `${E5.outerW} × ${E5.outerH} outside (${E5.slotW} × ${E5.slotH} clear), ${f0(E5.len)} long,`,
+        `corners R${E5.rOut} outside / R${E5.rOut - E5.wall} inside, like the RHS.`,
+        `H5: ${E5.hole[0]} × ${E5.hole[1]}, R${E5.rOut + 0.5} corners, through BOTH walls of leg 2,`,
         `${f0(E5.xc - E5.outerW / 2)} off the brick face, top ${f0(E5.top)} below DATUM 0.`,
         'WELD 1 (with the frame, before coating):',
         'seal weld all round on both faces, so no',
@@ -749,7 +750,7 @@ function makeFabPdf(jsPDF, D) {
         'Printed parts (ASA): the transition spigot runs',
         'right through and stands 13 out; a meshed cap',
         'presses onto it. The air goes straight out.',
-      ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
+      ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 5, color: i >= 5 && i <= 7 ? BLUE : INK }));
     }
     if (D.rivnuts.fromTop) {
       const chain = (leg, ys) => `${f0(ys[0])} + ${ys.length - 1} × ${f0(D.rivnuts.pitch)} + ${f0(D.rivnuts.fromTop)} = ${f0(leg.height)}`;
@@ -766,7 +767,7 @@ function makeFabPdf(jsPDF, D) {
       ['H2', 'Ø9', 'M6 rivnut, outside faces', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length), 'Drill before, fit after coating'],
       ['H3', 'Ø12', 'M10 anchor, base plates', '4', 'All on one line'],
       ['H4', `Ø${D.tabs.holeD}`, '14g screw, ceiling tabs', String(D.tabs.list.length * 2), 'On tab CL, in line with joist'],
-      ...(D.exhaust ? [['H5', `${D.exhaust.hole[0]}×${D.exhaust.hole[1]}`, 'Exhaust sleeve, both walls of leg 2', '2', 'Cut before WELD 1; see detail F']] : []),
+      ...(D.exhaust ? [['H5', `${D.exhaust.hole[0]}×${D.exhaust.hole[1]} R${D.exhaust.rOut + 0.5}`, 'Exhaust sleeve, both walls of leg 2', '2', 'Cut before WELD 1; see detail F']] : []),
     ];
     const tw = cw.reduce((a, b) => a + b);
     txt('HOLE SCHEDULE', x0, y0 - 2, { size: 8, bold: true });

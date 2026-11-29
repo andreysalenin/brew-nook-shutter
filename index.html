@@ -202,6 +202,9 @@ button.chip { cursor: pointer; }
 }
 .views button:hover, .runbar button:hover { background: var(--accent-soft); }
 .views button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.views button.orbit { padding-inline: 8px; line-height: 0; }
+.views button.orbit svg { width: 18px; height: 18px; display: block; }
+.views button.orbit[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .runbar { align-items: center; gap: 8px; padding: 4px 10px 4px 4px; }
 .runbar input[type="range"] { width: 140px; accent-color: var(--accent); }
 .runbar output { font: 500 12px var(--f-mono); min-width: 6ch; font-variant-numeric: tabular-nums; }
@@ -5031,7 +5034,7 @@ function defaults() {
       { id: 'kegsFloor', kind: 'kegs4', show: false, on: 'floor', x: 1000, z: 880, along: 0, inset: 0, rot: 0 },
       { id: 'co2b', kind: 'co2', show: true, on: 'floor', x: 110, z: 800, along: 0, inset: 0, rot: 0 },
     ],
-    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false, focus: null },
+    view: { hideLeft: true, hideCeiling: false, hideRight: false, dims: true, slope: true, xray: false, context: true, mountMode: false, focus: null, orbitFree: false },
   };
 }
 
@@ -7331,16 +7334,17 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 wide slot
 // (240 tall for the Ø150 runs, 200 for DN100) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-// the slot's clear height follows the pipe: 240 for the Ø150 runs (as tall as the leg allows), 200 for DN100, so the
-// slot's area is about the pipe's (the black piece then only reshapes the air, it doesn't slow it down)
-const SLOT_H = { pvc: 0.240, flex: 0.240, pvc100: 0.200 };
+// the slot's clear height per route: 240 for all three (as tall as the leg allows). DN100 was tried at 200 (slot ≈ pipe
+// area); the loss budget showed the bigger outlet is 3.2 Pa cheaper (mesh and exit), so it is back at 240. Corners are
+// circular, like the RHS: sleeve R6 outside / R4 bore, printed spigot R3.5 outside / R1.5 bore
+const SLOT_H = { pvc: 0.240, flex: 0.240, pvc100: 0.240 };
 const PIPE_BORE_MM2 = { pvc: Math.PI * 76.8 ** 2, pvc100: Math.PI * 51.8 ** 2, flex: Math.PI * 71.5 ** 2 };
 const mmS = (v) => Math.round(v * 1000);
 const wallRuleTxt = () => (cfg.exhaust?.topFree !== false ? 'keep its sides and floor moving one way' : 'keep every wall moving one way');
 const slotTxt = () => `${mmS(EXH.slotW)} × ${mmS(EXH.slotH)}`;
 // the air's own passage through the leg: the black piece's spigot bore inside the sleeve (0.5 mm clearance, 2 mm walls)
-const airAreaMM2 = () => seK(10) * ((EXH.slotW - 0.001) / 2 - 0.002) * ((EXH.slotH - 0.001) / 2 - 0.002) * 1e6;
-const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, get slotH() { return SLOT_H[cfg?.exhaust?.route] ?? 0.240; }, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, stub: 0.013, fall: Math.tan(PI / 180) };
+const airAreaMM2 = () => rrArea((EXH.slotW - 0.001) / 2 - 0.002, (EXH.slotH - 0.001) / 2 - 0.002, 0.0015) * 1e6;
+const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, get slotH() { return SLOT_H[cfg?.exhaust?.route] ?? 0.240; }, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, stub: 0.013, sleeveR: 0.006, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -7895,6 +7899,36 @@ function smoothRings(path, M, N, frame, shape, tOf) {
 }
 
 // rings from an analytic model's at(u) → { C, T, Wd, Hd, a, b, n } and wall(u): the agents' contract
+/* a rounded rectangle with CIRCULAR corners: half-extents a (across) and b, corner radius rc ≤ min(a, b) (rc = a = b is a
+   circle). rrAt gives the point and the inward normal at arc length s, measured anticlockwise from the top centre (+y)
+   towards −x — the same start and direction as seRing at phase π/2 — so its rings line up with every other ring here. */
+function rrAt(a, b, rc, s) {
+  rc = Math.min(rc, a, b);
+  const ea = Math.max(0, a - rc), eb = Math.max(0, b - rc), q = (Math.PI * rc) / 2, P = 4 * ea + 4 * eb + 4 * q;
+  s = ((s % P) + P) % P;
+  const arc = (cx, cy, th0, d) => { const th = th0 + (rc > 0 ? d / rc : 0); return [cx + rc * Math.cos(th), cy + rc * Math.sin(th), -Math.cos(th), -Math.sin(th)]; };
+  if (s < ea) return [-s, b, 0, -1]; s -= ea;
+  if (s < q) return arc(-ea, eb, Math.PI / 2, s); s -= q;
+  if (s < 2 * eb) return [-a, eb - s, 1, 0]; s -= 2 * eb;
+  if (s < q) return arc(-ea, -eb, Math.PI, s); s -= q;
+  if (s < 2 * ea) return [-ea + s, -b, 0, 1]; s -= 2 * ea;
+  if (s < q) return arc(ea, -eb, 1.5 * Math.PI, s); s -= q;
+  if (s < 2 * eb) return [a, -eb + s, -1, 0]; s -= 2 * eb;
+  if (s < q) return arc(ea, eb, 0, s); s -= q;
+  return [ea - s, b, 0, -1];
+}
+const rrPerim = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * (a - rc) + 4 * (b - rc) + 2 * Math.PI * rc; };
+const rrArea = (a, b, rc) => { rc = Math.min(rc, a, b); return 4 * a * b - (4 - Math.PI) * rc * rc; };
+// N points evenly by arc length in the plane (Wd, Hd) about C; bump(x, y) pushes a point inwards (crush ribs)
+function rrRing(C, Wd, Hd, a, b, rc, N, bump) {
+  const P = rrPerim(a, b, rc), out = [];
+  for (let k = 0; k < N; k++) {
+    const [x, y, nx, ny] = rrAt(a, b, rc, (k / N) * P), h = bump ? bump(x, y) : 0, X = x + nx * h, Y = y + ny * h;
+    out.push([C[0] + Wd[0] * X + Hd[0] * Y, C[1] + Wd[1] * X + Hd[1] * Y, C[2] + Wd[2] * X + Hd[2] * Y]);
+  }
+  return out;
+}
+
 function ringsFromModel(model, M, N, phase) {
   const F = [], inner = [], outer = [], rep = [];
   for (let i = 0; i <= M; i++) {
@@ -7903,11 +7937,12 @@ function ringsFromModel(model, M, N, phase) {
     const e = 1e-3, qa = model.at(Math.max(0, u - e)), qb = model.at(Math.min(1, u + e));
     const K = vmul(vsub(qb.T, qa.T), 1 / (model.L * (Math.min(1, u + e) - Math.max(0, u - e))));
     F.push({ C: q.C, T: q.T, Wd: q.Wd, Hd: q.Hd, K });
-    inner.push(seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
-    outer.push(seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
+    const rr = q.rc != null; // rounded rectangles with circular corners (the black model), else superellipses
+    inner.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a, q.b, q.rc, N) : seRing(q.C, q.Wd, q.Hd, q.a, q.b, q.n, N, phase));
+    outer.push(rr ? rrRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.rc + t, N) : seRing(q.C, q.Wd, q.Hd, q.a + t, q.b + t, q.n, N, phase));
     const ka = Math.hypot(...K), Nk = ka > 1e-6 ? vmul(K, 1 / ka) : [0, 0, 0];
     const dep = 2 * Math.hypot(q.a * vdot(Nk, q.Wd), q.b * vdot(Nk, q.Hd));
-    rep.push({ s: u * model.L, area: seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
+    rep.push({ s: u * model.L, area: q.rc != null ? rrArea(q.a, q.b, q.rc) : seK(q.n) * q.a * q.b, w: 2 * q.a, h: 2 * q.b, R: ka > 1e-6 ? 1 / ka : Infinity, dep, inside: ka > 1e-6 ? 1 / ka - dep / 2 - t : Infinity,
       floor: Math.min(...inner[i].map((pt) => pt[1])), top: Math.max(...outer[i].map((pt) => pt[1])), Hy: q.Hd[1] });
   }
   return { F, inner, outer, report: rep };
@@ -8050,8 +8085,10 @@ function assembleTransition(p, D, centreAt, extra) {
   B.annulus(D.outer[M], F0, [0, 0, -1]);
   B.strip(F0, F1, 1);
   const Z = (z) => [cx, cy, z];
-  const S0 = seRing(Z(zF1), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2), S1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], spW, spH, nS, N, Math.PI / 2);
-  const I1 = seRing(Z(zS), [1, 0, 0], [0, 1, 0], wI, hI, nS, N, Math.PI / 2);
+  // the spigot through the sleeve: circular corners like the steel (sleeve bore R4 less 0.5 clearance → R3.5; its bore R1.5)
+  const spR = p.spigotRc ?? 0.0035, X1 = [1, 0, 0], Y1 = [0, 1, 0];
+  const S0 = rrRing(Z(zF1), X1, Y1, spW, spH, spR, N), S1 = rrRing(Z(zS), X1, Y1, spW, spH, spR, N);
+  const I1 = rrRing(Z(zS), X1, Y1, wI, hI, Math.max(0.0005, spR - tSp), N);
   B.annulus(F1, S0, [0, 0, 1]);
   B.strip(S0, S1, 1);
   B.annulus(S1, I1, [0, 0, 1]);
@@ -8104,10 +8141,12 @@ function capSolid(p) {
   };
   const ramp = (f) => (x, y) => ribs(x, y) * f;
   const zs = zEnd, zb = zs - depth, zf = zs + front, zr = zf - reb;
-  const R = (z, a, b, bump) => seRingArc(cx, cy, z, a, b, n, N, bump);
-  const Ob = R(zb, ka + t, kb + t), Of = R(zf, ka + t, kb + t);
-  const Km = R(zb, ka + 0.0006, kb + 0.0006), K1 = R(zb + 0.0008, ka, kb), K2 = R(zb + 0.003, ka, kb, ramp(1)), Ks = R(zs, ka, kb, ramp(1));
-  const Bs = R(zs, ia, ib), Br = R(zr, ia, ib), Rr = R(zr, ia + rebW, ib + rebW), Rf = R(zf, ia + rebW, ib + rebW);
+  // circular corners like the spigot it sits on (R3.5 outside → socket R3.65, outer R6.15 like the sleeve's R6, bore R1.5)
+  const kr = (p.spigotRc ?? 0.0035) + clr, br = p.boreRc ?? 0.0015;
+  const R = (z, a, b, rc, bump) => rrRing([cx, cy, z], [1, 0, 0], [0, 1, 0], a, b, rc, N, bump);
+  const Ob = R(zb, ka + t, kb + t, kr + t), Of = R(zf, ka + t, kb + t, kr + t);
+  const Km = R(zb, ka + 0.0006, kb + 0.0006, kr + 0.0006), K1 = R(zb + 0.0008, ka, kb, kr), K2 = R(zb + 0.003, ka, kb, kr, ramp(1)), Ks = R(zs, ka, kb, kr, ramp(1));
+  const Bs = R(zs, ia, ib, br), Br = R(zr, ia, ib, br), Rr = R(zr, ia + rebW, ib + rebW, br + rebW), Rf = R(zf, ia + rebW, ib + rebW, br + rebW);
   // every ring runs anticlockwise seen from +z, so the winding is fixed by construction (the generic strip/annulus pick
   // it per triangle from the centroid, which is fragile on the rib flanks of a section this tall and thin)
   const B = new SolidBuilder();
@@ -8124,7 +8163,7 @@ function capSolid(p) {
   flat(Rr, Br, true);                     // rebate floor: the mesh sits here
   wall(Rr, Rf, false);                    // rebate edge
   flat(Of, Rf, true);                     // front face
-  B.cap = { zb, zs, zf, zr, outer: [2 * (ka + t), 2 * (kb + t)], bore: [2 * ia, 2 * ib], rebate: [2 * (ia + rebW), 2 * (ib + rebW)], cx, cy, area: seK(n) * ia * ib, ribs: 2 * ribsY.length + 2, interference: ribH - clr };
+  B.cap = { zb, zs, zf, zr, outer: [2 * (ka + t), 2 * (kb + t)], bore: [2 * ia, 2 * ib], rebate: [2 * (ia + rebW), 2 * (ib + rebW)], cx, cy, area: rrArea(ia, ib, br), boreRc: br, ribs: 2 * ribsY.length + 2, interference: ribH - clr };
   return B;
 }
 
@@ -9622,7 +9661,11 @@ function xl_support(a, b, n, cx, cy) {
   const m = n / (n - 1), s = Math.pow(Math.abs(a * cx), m) + Math.pow(Math.abs(b * cy), m);
   return s > 0 ? Math.pow(s, 1 / m) : 0;
 }
-function xl_section(a, b, n) { const A = xl_areaK(n) * a * b, P = xl_perimeter(a, b, n); return { A, P, Dh: (4 * A) / P }; }
+function xl_section(a, b, n, rc) {
+  // rc given: a rounded rectangle with circular corners (the black model and the slot since the R6-corner change)
+  if (rc != null) { const r = Math.min(rc, a, b), A = 4 * a * b - (4 - Math.PI) * r * r, P = 4 * (a - r) + 4 * (b - r) + 2 * Math.PI * r; return { A, P, Dh: (4 * A) / P }; }
+  const A = xl_areaK(n) * a * b, P = xl_perimeter(a, b, n); return { A, P, Dh: (4 * A) / P };
+}
 
 /* ---------------- correlations ---------------- */
 // Darcy friction factor: Colebrook–White (Newton on x = 1/√f from Swamee–Jain); laminar 64/Re; blend 2300–4000
@@ -9696,7 +9739,7 @@ function xl_screenZeta(f) { return 1.3 * (1 - f) + (1 / f - 1) ** 2; }
 function xl_v3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function xl_cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function xl_evalPoint(q, L, Kfd, env, rough, reCorr) {
-  const a = q.a, b = q.b, n = q.n || 2, sec = xl_section(a, b, n), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
+  const a = q.a, b = q.b, n = q.n || 2, sec = xl_section(a, b, n, q.rc), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
   const Re = (V * sec.Dh) / env.nu, f = xl_frictionF(Re, rough / sec.Dh);
   const K = q.K || Kfd;
   const kap = K ? Math.hypot(K[0], K[1], K[2]) : 0;
@@ -9820,8 +9863,8 @@ function exhaustLossModel(p) {
   }
   const secOf = (s, end) => {
     if (s.kind === 'pipe') return xl_section(s.D / 2, s.D / 2, 2);
-    if (s.kind === 'duct') { const q = s.at(end ? 1 : 0); return xl_section(q.a, q.b, q.n || 2); }
-    return xl_section(s.a, s.b, s.n || 2);
+    if (s.kind === 'duct') { const q = s.at(end ? 1 : 0); return xl_section(q.a, q.b, q.n || 2, q.rc); }
+    return xl_section(s.a, s.b, s.n || 2, s.rc);
   };
   const refSec = ref >= 0 ? secOf(segs[ref], 0) : secOf(segs[0], 0), Vref = env.Q / refSec.A, qRef = 0.5 * env.rho * Vref * Vref;
   const parts = [], stations = [], lumps = [], bendsOut = [], segRange = [];
@@ -9859,7 +9902,7 @@ function exhaustLossModel(p) {
       Object.assign(part, { minRD: R.minRD, uMinRD: R.uMinRD, turnDeg: R.turnDeg, areaIn: R.A0, areaOut: R.A1, shapeMode: R.A1 > R.A0 * 1.000001 ? 'diffusing' : R.A1 < R.A0 * 0.999999 ? 'contracting' : 'constant' });
       if (R.minRD < 0.5) notes.push(`'${part.name}': R/D ${R.minRD.toFixed(2)} at u = ${R.uMinRD.toFixed(2)} is below Idelchik's 0.5 (B1 extrapolated)`);
     } else if (s.kind === 'pipe' || s.kind === 'prism') {
-      const sec = s.kind === 'pipe' ? xl_section(s.D / 2, s.D / 2, 2) : xl_section(s.a, s.b, s.n || 2);
+      const sec = s.kind === 'pipe' ? xl_section(s.D / 2, s.D / 2, 2) : xl_section(s.a, s.b, s.n || 2, s.rc);
       const V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, Re = (V * sec.Dh) / env.nu;
       const flex = s.kind === 'pipe' && !!s.flex, rough = s.rough ?? (flex ? D.roughFlex : s.kind === 'pipe' ? D.roughPVC : D.roughPrint);
       const rc = flex ? Math.max(0, s.compression ?? 0) : 0, pdcf = flex ? 1 + (s.flexA ?? D.flexA) * rc : 1;
@@ -9873,14 +9916,14 @@ function exhaustLossModel(p) {
       by.friction += Pa;
       Object.assign(part, { D: s.D, Dh: sec.Dh, V, Re, f, rough, flex, compression: rc, pdcf, areaIn: sec.A, areaOut: sec.A });
     } else if (s.kind === 'screen') {
-      const sec = xl_section(s.a, s.b, s.n || 2), fo = s.open ?? meshOpen, V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
+      const sec = xl_section(s.a, s.b, s.n || 2, s.rc), fo = s.open ?? meshOpen, V = env.Q / sec.A, qd = 0.5 * env.rho * V * V;
       const ReW = ((V / fo) * (s.wire ?? meshWire)) / env.nu, kRe = reCorr ? xl_kReScreen(ReW) : 1, zeta = kRe * xl_screenZeta(fo), Pa = zeta * qd;
       lumps.push({ seg: k, name: part.name, kind: 'screen', sCum, Pa, K: Pa / qRef, zeta, open: fo, V, Vopen: V / fo, ReWire: ReW, kRe });
       by.screen += Pa; cumAll += Pa;
       Object.assign(part, { zeta, open: fo, V, Vopen: V / fo, ReWire: ReW, kRe, areaIn: sec.A, areaOut: sec.A });
       if (ReW < 50) notes.push(`mesh wire Reynolds number ${ReW.toFixed(0)} is below Idelchik's table (50): its factor is extrapolated`);
     } else if (s.kind === 'exit') {
-      const sec = xl_section(s.a, s.b, s.n || 2), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, al = s.alpha ?? exitAlpha, Pa = al * qd;
+      const sec = xl_section(s.a, s.b, s.n || 2, s.rc), V = env.Q / sec.A, qd = 0.5 * env.rho * V * V, al = s.alpha ?? exitAlpha, Pa = al * qd;
       lumps.push({ seg: k, name: part.name, kind: 'exit', sCum, Pa, K: Pa / qRef, V, alpha: al });
       by.exit += Pa; cumAll += Pa;
       Object.assign(part, { V, alpha: al, areaIn: sec.A, areaOut: sec.A });
@@ -9950,7 +9993,7 @@ function exhaustLossSegments(p, o) {
   if (!black || typeof black.at !== 'function' || !(black.L > 0)) return no('the black piece has no analytic model (at(u)): it is the built-in stand-in');
   if (!cap || !cap.bore || !(cap.zr > 0) || !g.S || !(g.zT > g.zE)) return no('needs geo (zE, zT, riPipe, S) and the outlet cap (bore, zr)');
   const fall = g.fall ?? Math.tan(Math.PI / 180), Lpipe = (g.zT - g.zE) * Math.hypot(1, fall);
-  const a = cap.bore[0] / 2, b = cap.bore[1] / 2, n = 10, Lsp = cap.zr - (g.S.z0 - 0.006);
+  const a = cap.bore[0] / 2, b = cap.bore[1] / 2, n = 10, rc = cap.boreRc ?? null, Lsp = cap.zr - (g.S.z0 - 0.006);
   const pr = o.roughPrint ?? xl_DEF.roughPrint, Dp = 2 * (g.riPipe ?? 0.0715);
   const segs = [
     { kind: 'pipe', name: 'Shoe inlet spigot', group: 'White piece', L: 0.033, D: 0.143, rough: pr },
@@ -9963,9 +10006,9 @@ function exhaustLossSegments(p, o) {
   else segs.push({ kind: 'pipe', name: route === 'pvc100' ? 'DN100 PVC' : 'DN150 PVC', L: Lpipe, D: Dp, rough: o.roughPVC ?? xl_DEF.roughPVC });
   segs.push(
     { kind: 'duct', name: 'Black piece', L: black.L, at: black.at, rough: pr },
-    { kind: 'prism', name: 'Spigot through the post', L: Lsp, a, b, n, rough: pr },
-    { kind: 'screen', name: 'Insect mesh', a, b, n },
-    { kind: 'exit', name: 'Outlet', a, b, n });
+    { kind: 'prism', name: 'Spigot through the post', L: Lsp, a, b, n, rc, rough: pr },
+    { kind: 'screen', name: 'Insect mesh', a, b, n, rc },
+    { kind: 'exit', name: 'Outlet', a, b, n, rc });
   return { ok: true, why: '', segments: segs, Lpipe, Lspigot: Lsp };
 }
 
@@ -10467,7 +10510,7 @@ function buildExhaust() {
   // the black piece: the analytic model from agents/black (falls back to the built-in sweep if it is missing or infeasible)
   let trModel = null, blackShort = null;
   if (typeof slotTransitionModel === 'function') {
-    const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 };
+    const zF = S.z0 - 0.006, slot = { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, rc: 0.0015, n: 10 };
     const topFree = cfg.exhaust.topFree !== false;
     const mk = (Lb) => slotTransitionModel({ W, H, zv, zT: zF - Lb, route: cfg.exhaust.route, Lb, gap: H - (yA + r), fall: EXH.fall, slot, topFree });
     try {
@@ -10576,7 +10619,7 @@ function buildLossHeat(Lr, k) {
   }
   const cap = k.cwB.cap, spig = Lr.parts.find((p) => p.kind === 'prism');
   if (spig) {
-    const c = heatColor(dens(spig.name, 0.5) / top), ring = (z) => seRing([cap.cx, cap.cy, z], [1, 0, 0], [0, 1, 0], cap.bore[0] / 2, cap.bore[1] / 2, 10, 96, PI / 2);
+    const c = heatColor(dens(spig.name, 0.5) / top), ring = (z) => rrRing([cap.cx, cap.cy, z], [1, 0, 0], [0, 1, 0], cap.bore[0] / 2, cap.bore[1] / 2, 0.0015, 192);
     add(ringSurface([ring(k.S.z0 - 0.006), ring(cap.zr)], [c, c]), spig.name);
   }
   // the parts' totals, where they happen
@@ -10679,13 +10722,21 @@ function buildDumpJamb(L, grp) {
   if (j.rhs && L.uBeam && exhaustOn()) {
     // exhaust sleeve: 2 mm 316 folded to 54 × 244 outside, 10 proud of each face, seal-welded all round both faces
     const S = exhaustSleeve(L), t = EXH.wall;
-    for (const [x0, y0, x1, y1] of [[S.x0, S.y0, S.x1, S.y0 + t], [S.x0, S.y1 - t, S.x1, S.y1], [S.x0, S.y0, S.x0 + t, S.y1], [S.x1 - t, S.y0, S.x1, S.y1]]) {
-      const m = boxAt(x0, y0, S.z0, x1, y1, S.z1, fin);
-      tip(m, 'Exhaust sleeve', `2 mm 316 folded and seam-welded, ${mmS(EXH.slotW + 2 * EXH.wall)} × ${mmS(EXH.slotH + 2 * EXH.wall)} outside (${slotTxt()} clear), ${Math.round((S.z1 - S.z0) * 1000)} long: through both faces of this leg, 10 proud each side, seal-welded all round so the bathroom air never reaches the inside of the leg. Top ${Math.round(EXH.top * 1000)} mm below DATUM 0, centred ${Math.round(EXH.xc * 1000)} mm off the brick. Welded with the frame, before coating`);
+    const rrShape = (w, hh, r, cx, cy, sh = new THREE.Shape()) => { const x0 = cx - w / 2, y0 = cy - hh / 2, x1 = cx + w / 2, y1 = cy + hh / 2; sh.moveTo(x0 + r, y0); sh.lineTo(x1 - r, y0); sh.absarc(x1 - r, y0 + r, r, -PI / 2, 0); sh.lineTo(x1, y1 - r); sh.absarc(x1 - r, y1 - r, r, 0, PI / 2); sh.lineTo(x0 + r, y1); sh.absarc(x0 + r, y1 - r, r, PI / 2, PI); sh.lineTo(x0, y0 + r); sh.absarc(x0 + r, y0 + r, r, PI, 1.5 * PI); return sh; };
+    const scx = (S.x0 + S.x1) / 2, scy = (S.y0 + S.y1) / 2, sw = S.x1 - S.x0, sh = S.y1 - S.y0;
+    const outerSh = rrShape(sw, sh, EXH.sleeveR, scx, scy);
+    outerSh.holes.push(rrShape(sw - 2 * t, sh - 2 * t, EXH.sleeveR - t, scx, scy, new THREE.Path()));
+    const sg = new THREE.ExtrudeGeometry(outerSh, { depth: S.z1 - S.z0, bevelEnabled: false, curveSegments: 6 });
+    sg.translate(0, 0, S.z0);
+    {
+      const m = new THREE.Mesh(sg, fin); m.castShadow = m.receiveShadow = true;
+      tip(m, 'Exhaust sleeve', `2 mm 316 folded and seam-welded, ${mmS(EXH.slotW + 2 * EXH.wall)} × ${mmS(EXH.slotH + 2 * EXH.wall)} outside with R${mmS(EXH.sleeveR)} corners like the RHS (${slotTxt()} clear, R${mmS(EXH.sleeveR - EXH.wall)}), ${Math.round((S.z1 - S.z0) * 1000)} long: through both faces of this leg, 10 proud each side, seal-welded all round so the bathroom air never reaches the inside of the leg. Top ${Math.round(EXH.top * 1000)} mm below DATUM 0, centred ${Math.round(EXH.xc * 1000)} mm off the brick. Welded with the frame, before coating`);
       post.add(m);
     }
     // the dark bore
-    post.add(boxAt(S.x0 + t, S.y0 + t, S.z0 + 0.004, S.x1 - t, S.y1 - t, S.z1 - 0.004, MAT.slotVoid));
+    const vg = new THREE.ExtrudeGeometry(rrShape(sw - 2 * t - 0.0004, sh - 2 * t - 0.0004, EXH.sleeveR - t - 0.0002, scx, scy), { depth: S.z1 - S.z0 - 0.008, bevelEnabled: false, curveSegments: 6 });
+    vg.translate(0, 0, S.z0 + 0.004);
+    post.add(new THREE.Mesh(vg, MAT.slotVoid));
   }
   if (j.rhs && L.uBeam) post.userData.uframe = true;
   grp.add(post);
@@ -11366,7 +11417,7 @@ function makeFabPdf(jsPDF, D) {
     if (D.exhaust) {
       // exhaust sleeve (item 12) through H5 near the top of leg 2
       const X0 = RL.x1 - D.exhaust.xc - D.exhaust.outerW / 2, Y1 = top - D.exhaust.top, Y0 = Y1 - D.exhaust.outerH;
-      pen(MED, BLUE); fill([228, 236, 248]); doc.rect(E.X(X0), E.Y(Y1), D.exhaust.outerW * s1, D.exhaust.outerH * s1, 'FD'); pen(THIN, INK);
+      pen(MED, BLUE); fill([228, 236, 248]); doc.roundedRect(E.X(X0), E.Y(Y1), D.exhaust.outerW * s1, D.exhaust.outerH * s1, D.exhaust.rOut * s1, D.exhaust.rOut * s1, 'FD'); pen(THIN, INK);
       balloon(12, E.X(RL.x0) - 12, E.Y(Y0) + 14, E.X(X0 + D.exhaust.outerW / 2), E.Y(Y0));
       txt('H5 exhaust slot: sheet 3, detail F', E.X(RL.x0) - 17, E.Y(Y0) + 15, { size: 5.6, color: BLUE, align: 'right' });
     }
@@ -11416,7 +11467,7 @@ function makeFabPdf(jsPDF, D) {
       ['9', 'M6 rivnut, 316, flanged', 'fit after coating', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length)],
       ['10', 'M10 anchor, 316 (by installer)', '80 embed', '4'],
       ['11', '14g × 100 batten screw, 316 (inst.)', 'into joists', String(D.tabs.list.length * 2)],
-      ...(D.exhaust ? [['12', `Exhaust sleeve, ${D.exhaust.wall} thk, folded + seam`, `${D.exhaust.outerW} × ${D.exhaust.outerH} × ${f0(D.exhaust.len)}`, '1']] : []),
+      ...(D.exhaust ? [['12', `Exhaust sleeve, ${D.exhaust.wall} thk, folded + seam, R${D.exhaust.rOut} corners`, `${D.exhaust.outerW} × ${D.exhaust.outerH} × ${f0(D.exhaust.len)}`, '1']] : []),
     ];
     pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7 + rows.length * 5.6);
     fill(SOFT); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7, 'F'); pen(MED); doc.rect(x0, y0, cw.reduce((a, b) => a + b), 7);
@@ -11777,7 +11828,7 @@ function makeFabPdf(jsPDF, D) {
       }
       if (g.pass && D.exhaust) {
         const E5 = D.exhaust, xa = g.w - E5.xc - E5.outerW / 2, y1 = g.h - E5.top, y0 = y1 - E5.outerH, xi = V0.X(g.w) + 8;
-        pen(MED, BLUE); fill([228, 236, 248]); doc.rect(V0.X(xa), V0.Y(y1), E5.outerW * s, E5.outerH * s, 'FD'); pen(THIN, INK);
+        pen(MED, BLUE); fill([228, 236, 248]); doc.roundedRect(V0.X(xa), V0.Y(y1), E5.outerW * s, E5.outerH * s, E5.rOut * s, E5.rOut * s, 'FD'); pen(THIN, INK);
         for (const [yy, d] of [[y1, E5.top], [y0, E5.top + E5.outerH]]) {
           pen(THIN, BLUE); ln(V0.X(xa + E5.outerW), V0.Y(yy), xi, V0.Y(yy)); pen(THIN, INK);
           txt(`H5 ${f0(d)}`, xi + 1, V0.Y(yy) + 1.1, { size: 6, color: BLUE });
@@ -11840,8 +11891,9 @@ function makeFabPdf(jsPDF, D) {
       const nx = 322;
       [
         `Item 12: ${E5.wall} thk 316, folded and seam-welded,`,
-        `${E5.outerW} × ${E5.outerH} outside (${E5.slotW} × ${E5.slotH} clear), ${f0(E5.len)} long.`,
-        `H5: ${E5.hole[0]} × ${E5.hole[1]} through BOTH walls of leg 2,`,
+        `${E5.outerW} × ${E5.outerH} outside (${E5.slotW} × ${E5.slotH} clear), ${f0(E5.len)} long,`,
+        `corners R${E5.rOut} outside / R${E5.rOut - E5.wall} inside, like the RHS.`,
+        `H5: ${E5.hole[0]} × ${E5.hole[1]}, R${E5.rOut + 0.5} corners, through BOTH walls of leg 2,`,
         `${f0(E5.xc - E5.outerW / 2)} off the brick face, top ${f0(E5.top)} below DATUM 0.`,
         'WELD 1 (with the frame, before coating):',
         'seal weld all round on both faces, so no',
@@ -11851,7 +11903,7 @@ function makeFabPdf(jsPDF, D) {
         'Printed parts (ASA): the transition spigot runs',
         'right through and stands 13 out; a meshed cap',
         'presses onto it. The air goes straight out.',
-      ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 4, color: i >= 4 && i <= 6 ? BLUE : INK }));
+      ].forEach((l, i) => txt(l, nx, 186 + i * 4.3, { size: 6, bold: i === 5, color: i >= 5 && i <= 7 ? BLUE : INK }));
     }
     if (D.rivnuts.fromTop) {
       const chain = (leg, ys) => `${f0(ys[0])} + ${ys.length - 1} × ${f0(D.rivnuts.pitch)} + ${f0(D.rivnuts.fromTop)} = ${f0(leg.height)}`;
@@ -11868,7 +11920,7 @@ function makeFabPdf(jsPDF, D) {
       ['H2', 'Ø9', 'M6 rivnut, outside faces', String(D.rivnuts.L.ys.length + D.rivnuts.R.ys.length), 'Drill before, fit after coating'],
       ['H3', 'Ø12', 'M10 anchor, base plates', '4', 'All on one line'],
       ['H4', `Ø${D.tabs.holeD}`, '14g screw, ceiling tabs', String(D.tabs.list.length * 2), 'On tab CL, in line with joist'],
-      ...(D.exhaust ? [['H5', `${D.exhaust.hole[0]}×${D.exhaust.hole[1]}`, 'Exhaust sleeve, both walls of leg 2', '2', 'Cut before WELD 1; see detail F']] : []),
+      ...(D.exhaust ? [['H5', `${D.exhaust.hole[0]}×${D.exhaust.hole[1]} R${D.exhaust.rOut + 0.5}`, 'Exhaust sleeve, both walls of leg 2', '2', 'Cut before WELD 1; see detail F']] : []),
     ];
     const tw = cw.reduce((a, b) => a + b);
     txt('HOLE SCHEDULE', x0, y0 - 2, { size: 8, bold: true });
@@ -12082,7 +12134,7 @@ function fabData() {
     exhaust: exhaustOn() ? {
       route: cfg.exhaust.route, xc: mm1(EXH.xc), slotW: mm1(EXH.slotW), slotH: mm1(EXH.slotH), wall: mm1(EXH.wall),
       outerW: mm1(EXH.slotW + 2 * EXH.wall), outerH: mm1(EXH.slotH + 2 * EXH.wall), top: mm1(EXH.top),
-      proud: mm1(EXH.proud), len: mm1(j.z1 - j.z0 + 2 * EXH.proud), boreArea: Math.round(PIPE_BORE_MM2[cfg.exhaust.route] || 0), airArea: Math.round(airAreaMM2()), hole: [mm1(EXH.slotW + 2 * EXH.wall) + 1, mm1(EXH.slotH + 2 * EXH.wall) + 1],
+      proud: mm1(EXH.proud), len: mm1(j.z1 - j.z0 + 2 * EXH.proud), boreArea: Math.round(PIPE_BORE_MM2[cfg.exhaust.route] || 0), airArea: Math.round(airAreaMM2()), rOut: mm1(EXH.sleeveR), hole: [mm1(EXH.slotW + 2 * EXH.wall) + 1, mm1(EXH.slotH + 2 * EXH.wall) + 1],
     } : null,
     openingW: cfg.nook.width,
     width, top: mm1(b.y1 - yR), slabStepL: mm1(yL - yR), plateT,
@@ -12796,7 +12848,7 @@ function goView(name, instant = false) {
   for (const [k, val] of Object.entries(v.cut || {})) if (cfg.view[k] !== val) { cfg.view[k] = val; changed = true; }
   if (changed) { schedule('room'); syncers.forEach((s) => s()); }
   activeView = name;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === name)));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === name)));
   const toTgt = V(...v.tgt);
   const toPos = V(...v.pos);
   // pull back on tall, narrow screens so the nook still fits
@@ -12864,13 +12916,29 @@ function buildModeButtons() {
 }
 function buildViewButtons() {
   const nav = document.getElementById('views');
+  // free orbit: by default the camera stops at the horizon (it can't go below the floor's level and look up); this
+  // lets it swing right over, top to bottom. Orange when on.
+  const ob = h('button', { type: 'button', class: 'orbit', id: 'orbitBtn', onclick: () => { cfg.view.orbitFree = !cfg.view.orbitFree; applyOrbit(); save(); } });
+  ob.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M3 12h18" stroke-width="1.3" stroke-dasharray="2 2.2" opacity=".75"/>'
+    + '<path d="M15.6 4.4A8.2 8.2 0 1 0 19.9 15.8"/><path d="M15.2 1.6l.6 2.9-2.9.7"/></svg>';
   nav.replaceChildren(...Object.entries(VIEWS).filter(([, v]) => !v.hidden).map(([k, v]) =>
-    h('button', { type: 'button', 'data-v': k, 'aria-pressed': String(k === activeView), onclick: () => goView(k) }, v.label)));
+    h('button', { type: 'button', 'data-v': k, 'aria-pressed': String(k === activeView), onclick: () => goView(k) }, v.label)), ob);
+  applyOrbit();
+}
+function applyOrbit() {
+  const free = !!cfg.view.orbitFree;
+  controls.minPolarAngle = free ? 1e-3 : 0;
+  controls.maxPolarAngle = free ? PI - 1e-3 : PI * 0.5;
+  controls.update();
+  const b = document.getElementById('orbitBtn');
+  if (b) { const t = free ? 'Free orbit is on: the camera swings right over, above and below. Click to stop it at the horizon again' : 'Free orbit: let the camera swing right over, above and below the horizon'; b.setAttribute('aria-pressed', String(free)); b.setAttribute('aria-label', t); b.title = t; }
+  needsRender = true;
 }
 controls.addEventListener('start', () => {
   tween = null;
   activeView = null;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
 });
 
 /* =====================================================================
@@ -12951,7 +13019,7 @@ renderer.domElement.addEventListener('dblclick', (ev) => {
   const dist = Math.min(camera.position.distanceTo(controls.target), 0.9);
   const toPos = p.point.clone().addScaledVector(dir, dist);
   activeView = null;
-  document.querySelectorAll('#views button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
   if (reduceMotion) { camera.position.copy(toPos); controls.target.copy(p.point); controls.update(); requestRender(); return; }
   tween = { t0: performance.now(), dur: 550, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt: p.point };
 });

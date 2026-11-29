@@ -2764,23 +2764,29 @@ function buildExhaust() {
   const grp = new THREE.Group();
   const xv = W - EXH.ventX, zv = EXH.ventZ;
   const xr = W - r - 0.013;                 // run centreline, 13 mm off the brick
-  const yA = Math.min(H - 0.008 - r - 0.004, H - 0.003 - EXH.minDrop); // pipe top 12 mm under the ceiling, or lower if the shoe needs the drop to turn the air
-  const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
-  const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
   const zE = zv + EXH.shoeLen;
   const rIn = pvc ? r + 0.0003 : 0.0715;     // socket bore round the PVC, or the spigot bore for the flex
   const riPipe = pvc ? r - 0.0032 : 0.0715;  // DWV PVC bore (3.2 mm wall assumed)
   const pmode = pvc ? 'socket' : 'spigot';
-  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05 });
+  // the white shoe stays round all the way (its diameter only ever moves one way, from the duct's to the pipe's).
+  // A round section needs room to turn under the ceiling: start with the pipe top 12 mm under the ceiling and lower
+  // the run 2 mm at a time until the turn keeps a 4 mm inside radius
+  const mkShoe = (yA) => shoeSolid({ H, xv, zv, xe: xr, ye: yA - Math.max(0, zE - zv) * EXH.fall, zE, fall: EXH.fall, t: 0.003, tf: 0.003, flange: 0.19, spOut: 0.0745, spIn: 0.0715, hs: 0.03, mode: pmode, riEnd: riPipe, rSock: rIn, sockLen: pvc ? 0.04 : 0.05, round: true });
+  const yA0 = H - 0.008 - r - 0.004;
+  let yA = yA0, shoeB = mkShoe(yA);
+  for (let k = 0; k < 40 && !shoeB.flow.summary.hardOK; k++) { yA -= 0.002; shoeB = mkShoe(yA); }
+  const pipeGap = Math.round((H - (yA + r)) * 1000);
+  const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
+  const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
     shoe.userData.role = 'printW';
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
     const fs = shoeB.flow.summary;
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step, flattened to at most ${fs.maxAspect.toFixed(1)}:1 through the bend. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step. The section is round all the way, its diameter only ever moving one way. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
@@ -2793,7 +2799,7 @@ function buildExhaust() {
   for (const c of shoeB.flow.centre) path.push(V(...c));
   if (pvc) {
     const seg = cylBetween(r, V(xr, yAt(zE), zE), V(xr, yAt(zT), zT), MAT.pvc, 48);
-    tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick and falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
+    tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick with its top ${pipeGap} mm under the ceiling (as high as a round turn in the white shoe allows), falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
     grp.add(seg);
     path.push(V(xr, yAt(zE), zE), V(xr, yAt(zT), zT));
     for (let z = zE; z < zT; z += 0.05) path.push(V(xr, yAt(z), z));
@@ -2838,7 +2844,7 @@ function buildExhaust() {
     mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf) / 2);
     tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
   }
-  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD };
+  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD, pipeGap };
   // the designed flow path (orange) and sections across it (blue), shown when a piece is in focus
   for (const [B, key] of [[shoeB, 'white'], [trB, 'black']]) {
     const fg = new THREE.Group();
@@ -3549,7 +3555,7 @@ async function exportPrints(btn) {
       '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
       'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
-      '  inlet to outlet, bends stay at least about 0.65 x the section depth in radius, and the floor falls all the way to the outlet.',
+      '  inlet to outlet; the white shoe stays round all the way, the black piece goes round to slot in one direction only; the floor falls all the way to the outlet.',
       'Print 2, slot transition: black ASA (sun and heat). Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
       'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',

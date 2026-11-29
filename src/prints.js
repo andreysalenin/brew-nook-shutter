@@ -338,7 +338,7 @@ function shoeSolid(p) {
   const A0 = Math.PI * spIn * spIn, A1 = Math.PI * riEnd * riEnd;
   // a reduction happens within the turn (so the floor never dips below the pipe's invert); an enlargement after it
   const aT = Math.min(0.95, Math.max(0.2, x[1]));
-  const Au = (u) => A0 + (A1 - A0) * (A1 < A0 ? sm5(u / (aT * 1.1)) : sm5(u));
+  const Au = (u) => A0 + (A1 - A0) * (A1 < A0 ? sm5(u / (aT * (p.round ? 0.45 : 1.1))) : sm5(u));
   const tEnd = mode === 'socket' ? rSock + t - riEnd : t;
   const tOf = (u) => t + (tEnd - t) * sm5((u - 0.8) / 0.2);
   // where the turn is tightest: the flattening bell is centred there
@@ -360,7 +360,7 @@ function shoeSolid(p) {
   // ceiling, and then gives the gentlest bend for the least flattening
   const yMax = H - tf - 0.0008, frame = { transport: true, W0: norm(cross([sx * Math.sin(x[2]), 0, Math.cos(x[2])], [0, -1, 0])) };
   let best = null;
-  for (let arMax = 1; arMax <= 2.81; arMax += 0.1) for (const half of [0.12, 0.18, 0.24, 0.32, 0.4]) {
+  for (let arMax = 1; arMax <= (p.round ? 1 : 2.81); arMax += 0.1) for (const half of (p.round ? [0.2] : [0.12, 0.18, 0.24, 0.32, 0.4])) {
     const R = smoothRings(pathFine, 48, 32, frame, shapeFor(arMax, half), tOf).report;
     const ok = R.every((q, i) => q.inside >= 0.004 && (i === 0 || q.top <= yMax));
     const rd = Math.min(...R.filter((q) => isFinite(q.R) && q.dep > 1e-4).map((q) => q.R / q.dep));

@@ -2731,8 +2731,9 @@ function buildExhaust() {
   const L = layout;
   if (!L || !exhaustOn() || !L.uBeam || !L.dumpJamb) return;
   const { W, H } = dimsM();
-  const pvc = cfg.exhaust.route === 'pvc';
-  const r = pvc ? 0.080 : 0.100;           // DN150 PVC is 160 OD; Ø150 insulated flex is about 200 over its lagging
+  const pvc100 = cfg.exhaust.route === 'pvc100', pvc = pvc100 || cfg.exhaust.route === 'pvc';
+  const r = pvc100 ? 0.055 : pvc ? 0.080 : 0.100; // DN100 PVC is 110 OD, DN150 is 160 OD; Ø150 insulated flex is about 200 over its lagging
+  const pipeOD = Math.round(r * 2000), pipeDN = pvc100 ? 'DN100' : 'DN150';
   const S = exhaustSleeve(L);
   const grp = new THREE.Group();
   const xv = W - EXH.ventX, zv = EXH.ventZ;
@@ -2742,7 +2743,7 @@ function buildExhaust() {
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø150 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const rEnd = 0.087;                       // socket OD for the Ø160 PVC; the flex goes over a Ø150 spigot instead
+  const rEnd = pvc100 ? 0.062 : 0.087;      // socket OD round the PVC; the flex goes over a Ø150 spigot instead
   const zBack = zv - 0.095, zTurn = zv + 0.06, zE = zv + 0.30;
   const sstep = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
   const shoeSec = (z) => {
@@ -2772,7 +2773,7 @@ function buildExhaust() {
       ol.raycast = () => {};
       grp.add(ol);
     }
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One smooth printed piece in white ASA or PETG, about ${Math.round((zE - zBack) * 1000)} long × 200 wide × ${Math.round(2 * rEnd * 1000)} deep. Its flat top covers the old ~170 mm grille opening, screwed up through a lip into the grille's frame, with a Ø150 spigot up into the bathroom duct (foil-taped). Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? 'in a Ø160 socket for the PVC' : 'in a Ø150 spigot for the flex'}. Prints best standing on its round end; it needs about ${Math.round((zE - zBack) * 1000)} mm of height, or print it as two halves split along the top`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One smooth printed piece in white ASA or PETG, about ${Math.round((zE - zBack) * 1000)} long × 200 wide × ${Math.round(2 * rEnd * 1000)} deep. Its flat top covers the old ~170 mm grille opening, screwed up through a lip into the grille's frame, with a Ø150 spigot up into the bathroom duct (foil-taped). Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. ${pvc100 ? 'It narrows from the Ø150 duct to ' : 'It ends '}${pvc ? `in a Ø${pipeOD} socket for the ${pipeDN} PVC` : 'in a Ø150 spigot for the flex'}. Prints best standing on its round end; it needs about ${Math.round((zE - zBack) * 1000)} mm of height, or print it as two halves split along the top`);
     grp.add(shoe);
     if (!pvc) grp.add(tip(cylBetween(0.075, V(xr, yAt(zE), zE - 0.002), V(xr, yAt(zE), zE + 0.06), MAT.asaWhite, 48), 'Ceiling shoe spigot', 'Ø150 spigot inside the flex, band-clamped and taped'));
   }
@@ -2781,7 +2782,7 @@ function buildExhaust() {
   for (let i = 0; i <= 20; i++) { const z = zBack + 0.1 + ((zE - zBack - 0.1) * i) / 20, q = shoeSec(z); path.push(V(q.cx, q.cy, z)); }
   if (pvc) {
     const seg = cylBetween(r, V(xr, yAt(zE - 0.05), zE - 0.05), V(xr, yAt(zT), zT), MAT.pvc, 48);
-    tip(seg, 'PVC exhaust pipe', `DN150 DWV PVC (Ø160 OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick and falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
+    tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick and falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
     grp.add(seg);
     path.push(V(xr, yAt(zE), zE), V(xr, yAt(zT), zT));
     for (let z = zE; z < zT; z += 0.05) path.push(V(xr, yAt(z), z));
@@ -2807,7 +2808,7 @@ function buildExhaust() {
   }
   // printed transition: round to the 50 × 240 slot, with a flange stopping on the sleeve and a spigot into it
   const zStop = S.z0 - 0.003;
-  grp.add(tip(pvc ? cylBetween(rEnd, V(xr, yAt(zT), zT - 0.05), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48) : cylBetween(0.075, V(xr, yAt(zT), zT - 0.06), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48), 'Transition socket', pvc ? 'Takes the Ø160 PVC on silicone' : 'Ø150 spigot inside the flex, band-clamped'));
+  grp.add(tip(pvc ? cylBetween(rEnd, V(xr, yAt(zT), zT - 0.05), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48) : cylBetween(0.075, V(xr, yAt(zT), zT - 0.06), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48), 'Transition socket', pvc ? `Takes the Ø${pipeOD} PVC on silicone` : 'Ø150 spigot inside the flex, band-clamped'));
   const loft = loftRoundToRect(V(xr, yAt(zT), zT + 0.004), rEnd, V(S.xc, S.yc, zStop - 0.004), EXH.slotW + 2 * EXH.wall + 0.004, EXH.slotH + 2 * EXH.wall + 0.004, MAT.asa);
   tip(loft, 'Slot transition (print 2, black)', `Black ASA to match the shutter, about ${Math.round((zStop - zT) * 1000)} mm long: round to the 50 × 240 slot, stepping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick. Its floor only ever falls, so condensate runs on out. A flange stops on the sleeve end and a 40 mm spigot goes into the sleeve with an EPDM cord in a groove`);
   grp.add(loft);
@@ -3138,9 +3139,10 @@ function runChecks() {
       const bb = new THREE.Box3().setFromObject(g);
       if (exhaustPath.pts.some((q) => bb.distanceToPoint(q) < exhaustPath.r - 0.002)) hit.push(KINDS[it.kind]?.name || it.kind);
     }
-    if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route === 'pvc' ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
+    if (hit.length) add('warn', `The exhaust run passes through: ${[...new Set(hit)].join(', ')}. Move ${hit.length > 1 ? 'them' : 'it'} clear: the ${cfg.exhaust.route.startsWith('pvc') ? 'pipe' : 'duct'} takes the top ${Math.round((exhaustPath.r * 2 + 0.012) * 1000)} mm under the ceiling, from the vent across to the brick and along it to the front.`);
   }
-  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${cfg.exhaust.route === 'pvc' ? 'DN150 PVC' : 'Ø150 insulated flex'}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to a downturned cowl. Nothing reaches the nook or the inside of the leg.`);
+  if (cfg.exhaust?.route && cfg.exhaust.route !== 'none' && cfg.shutter.mount === 'face') add('ok', `Bathroom exhaust ducted outside in ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 insulated flex' })[cfg.exhaust.route]}, through a seal-welded 50 × 240 sleeve in leg 2 (12 000 mm², about 68 % of Ø150), falling 1° to a downturned cowl. Nothing reaches the nook or the inside of the leg.`);
+  if (cfg.exhaust?.route === 'pvc100' && cfg.shutter.mount === 'face') add('info', 'DN100 is a step down from the fan\'s Ø150 duct: about twice the resistance of DN150 over this run (roughly 11 Pa against 5 Pa at the 25 L/s the NCC asks of a bathroom). A centrifugal fan like yours should cope; check it against the fan\'s curve once you know the model.');
   // Ventilation reminder
   add('info', 'With the shutter down the nook has no airflow. Never run the gas burner with it closed, and give the glycol chiller and fermenters somewhere to vent (a vented slat row or leave it 100 mm up).');
   renderIssues();
@@ -3620,7 +3622,7 @@ function buildPanel() {
     ),
     h('div', { class: 'item' },
       h('div', { class: 'item-top' }, h('b', {}, 'Bathroom exhaust'), h('small', {}, 'Ø150 from the ceiling vent')),
-      selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); }),
+      selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['pvc100', 'DN100 PVC pipe (Ø110), slimmer'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); }),
       h('p', { class: 'note' }, 'A white printed shoe at the ceiling turns it towards the brick; a black printed transition takes it through a sleeve in the top of the brick-side leg (option C only), out a printed cowl.'),
       h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => goView('exhaust') }, 'Show me the ceiling shoe')),
     ),

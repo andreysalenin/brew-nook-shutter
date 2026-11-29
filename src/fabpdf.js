@@ -701,7 +701,7 @@ function makeFabPdf(jsPDF, D) {
       const sP = 0.4, ox = 300, oy = 211; // ox = brick face, oy = outside face of the leg
       const PX = (fromBrick) => ox - fromBrick * sP, PZ = (out) => oy + out * sP; // out: + outside, - inside
       txt('DETAIL F: EXHAUST SLEEVE (ITEM 12, H5)', 262, 163, { size: 8, bold: true });
-      txt(`for the bathroom exhaust, Ø150 ${E5.route === 'pvc' ? 'PVC' : 'flex'} to a printed transition inside and a printed cowl outside`, 262, 167, { size: 5.6, color: CL });
+      txt(`for the bathroom exhaust, ${({ pvc: 'DN150 PVC', pvc100: 'DN100 PVC', flex: 'Ø150 flex' })[E5.route] || 'duct'} to a printed transition inside and a printed cowl outside`, 262, 167, { size: 5.6, color: CL });
       // brick
       hatch(ox, PZ(-d - 22), ox + 4, PZ(30), 1.6, CL); txt('BRICK', ox + 7.5, PZ(-d / 2), { size: 5.2, color: CL });
       // leg walls (hatched), with the slot cut through both 100 faces

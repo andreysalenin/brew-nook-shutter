@@ -10426,7 +10426,7 @@ function buildExhaust() {
     shoe.userData.role = 'printW';
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
     const fs = shoeB.flow.summary;
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling over the old ~170 mm grille (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step. The section ${fs.maxAspect < 1.01 ? 'is round all the way' : `stays an ellipse no more than ${fs.maxAspect.toFixed(2)}:1`}, and each of its axes only ever moves one way (no squash-and-recover). It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Outputs`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. A 190 square, 3 mm flange sits flat on the ceiling where the old ~170 mm grille was (VHB tape), with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped). The old grille and its insect mesh come out: the only mesh in the run is the one at the outlet cap. Inside, the air follows a ${Math.round(fs.length)} mm flow path from straight down to forward while moving ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick; every section across that path has ${Math.round(fs.areaMin)}–${Math.round(fs.areaMax)} mm² (inlet ${Math.round(fs.areaIn)}, outlet ${Math.round(fs.areaOut)}), changing at most ${(fs.maxStep * 100).toFixed(1)} % per step. The section ${fs.maxAspect < 1.01 ? 'is round all the way' : `stays an ellipse no more than ${fs.maxAspect.toFixed(2)}:1`}, and each of its axes only ever moves one way (no squash-and-recover). It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep) with a stop, so the pipe bore runs on flush` : 'in a 50 mm Ø149 spigot for the flex'}. Download it as STEP or STL from Outputs`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
@@ -10914,7 +10914,7 @@ function runChecks() {
   } else if (cfg.shutter.partyFix === false) add('ok', L.leftPost ? 'Nothing is fixed into the shared wall: the left post sits in the corner, anchored to the slab and cleated into the ceiling framing.' : 'Nothing is fixed into the shared wall: the left side stands on the slab and is held at the top by the ceiling framing.');
   else add('info', 'The left side is anchored into the wall shared with the other unit. In the ACT that needs the owners corporation’s permission, as does the shutter itself under the default rules.');
   // Bathroom exhaust
-  if ((cfg.exhaust?.route || 'none') === 'none') add('warn', 'The ceiling vent is a bathroom exhaust. Left as it is, it blows into the nook once the shutter is down: duct it outside (Equipment → Bathroom exhaust).');
+  if ((cfg.exhaust?.route || 'none') === 'none') add('warn', 'The ceiling vent is a bathroom exhaust. Left as it is, it blows into the nook once the shutter is down: duct it outside (Vent tab).');
   else if (cfg.shutter.mount !== 'face') add('warn', 'The exhaust route goes out through the U frame\'s brick-side leg, which only exists with option C.');
   else if (exhaustPath) {
     const hit = [];
@@ -12258,7 +12258,8 @@ async function exportPrints(btn) {
       'Walls are 3 mm (the black piece tapers to 2 mm at its flange; its spigot is 2 mm): set enough perimeters to print them solid (7 at 0.45 mm line width;',
       '  the 2 mm spigot walls come out at 4 to 5).',
       'Print 1, ceiling shoe: white PETG or ASA. Print it upside down, standing on the end of its Ø149 spigot, with tree supports',
-      '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
+      '  under the flange and the outside of the bend. Take out the old ceiling grille and its insect mesh, push the spigot up into the',
+      '  bathroom duct, foil-tape it, VHB tape on the flange. The only mesh in the run is the one on the outlet cap.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
       'Inside both ducts the air follows a defined centre line; every section across it was sized so the area changes smoothly from',
       '  inlet to outlet; each axis of the white shoe section moves one way only, the black piece goes round to slot in one direction only and none of its walls moves out and back in; the floor falls all the way to the outlet.',
@@ -12397,7 +12398,7 @@ function buildPanel() {
     const ex = cfg.exhaust, re = () => schedule('exhaust', 'dims');
     const gapAuto = checkbox('vGapAuto', 'Auto: as high as the white piece can turn the air', () => ex.gap === 'auto', (v) => { ex.gap = v ? 'auto' : (exhaustPrints?.pipeGap ?? 24); re(); syncers.forEach((f) => f()); });
     root.append(section('vent', 'Vent', 'bathroom exhaust to outside', false, [
-      h('p', { class: 'note' }, 'The ceiling vent is a bathroom exhaust (Ø150 duct, fan upstairs). It is ducted along the ceiling and brick corner and out through a sleeve in the top of the brick-side leg (mount C only).'),
+      h('p', { class: 'note' }, 'The ceiling vent is a bathroom exhaust (Ø150 duct, fan upstairs). It is ducted along the ceiling and brick corner and out through a sleeve in the top of the brick-side leg (mount C only). The old grille and its insect mesh come out; the one mesh in the run sits on the outlet cap.'),
       selRow('exRoute', 'Run', [['pvc', 'DN150 PVC pipe (Ø160)'], ['pvc100', 'DN100 PVC pipe (Ø110)'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => ex.route, (v) => { ex.route = v; schedule('shutter', 'exhaust', 'dims'); buildModeButtons(); }),
       numRow('vGap', 'Pipe top below ceiling', { min: 12, max: 60, step: 1, get: () => (ex.gap === 'auto' ? (exhaustPrints?.pipeGap ?? 12) : ex.gap), set: (v) => { ex.gap = v; re(); syncers.forEach((f) => f()); } }),
       h('div', { class: 'checks' }, gapAuto),

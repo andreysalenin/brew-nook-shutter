@@ -21,6 +21,7 @@ for vid in ids:
     parts.append(f"VESSEL_MODULES[{vid!r}] = (() => {{\n{code}\nreturn {{ meta: typeof meta !== 'undefined' ? meta : {{}}, build, defaultOptions: typeof defaultOptions !== 'undefined' ? defaultOptions : {{}} }};\n}})();")
 js = js.replace('/*__VESSELS__*/', '\n'.join(parts))
 js = js.replace('/*__FABPDF__*/', (ROOT / 'src/fabpdf.js').read_text())
+js = js.replace('/*__PRINTS__*/', (ROOT / 'src/prints.js').read_text())
 print('vessels inlined:', ids)
 
 VER = '0.169.0'

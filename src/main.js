@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -2690,7 +2690,8 @@ function buildUBeam(L, grp) {
   grp.add(g);
 }
 
-let exhaustPath = null;
+/*__PRINTS__*/
+let exhaustPath = null, exhaustPrints = null;
 function exhaustOn() { return (cfg.exhaust?.route || 'none') !== 'none' && cfg.shutter.mount === 'face'; }
 // outer box of the exhaust sleeve in leg 2 (world, metres)
 function exhaustSleeve(L) {
@@ -2727,7 +2728,7 @@ function loftRoundToRect(ca, r, cb, w, h, mat, n = 64, m = 24) {
 }
 function buildExhaust() {
   clearGroup(G.exhaust);
-  exhaustPath = null;
+  exhaustPath = null; exhaustPrints = null;
   const L = layout;
   if (!L || !exhaustOn() || !L.uBeam || !L.dumpJamb) return;
   const { W, H } = dimsM();
@@ -2741,45 +2742,26 @@ function buildExhaust() {
   const yA = H - 0.008 - r - 0.004;         // pipe top 12 mm under the ceiling
   const zT = S.z0 - 0.28;                   // where the round run meets the printed transition
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
-  // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø150 spigot up into
+  // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const rEnd = pvc100 ? 0.062 : 0.087;      // socket OD round the PVC; the flex goes over a Ø150 spigot instead
-  const zBack = zv - 0.095, zTurn = zv + 0.06, zE = zv + 0.30;
-  const sstep = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-  const shoeSec = (z) => {
-    const a = sstep((z - zTurn) / (zE - zTurn));
-    const cx = xv + (xr - xv) * a, hw = 0.1 + (rEnd - 0.1) * a;
-    const top = (H - 0.001) + ((yAt(zE) + rEnd) - (H - 0.001)) * a;
-    const depth = 2 * rEnd * Math.sqrt(Math.sin(Math.min(1, (z - zBack) / 0.2) * PI / 2));
-    return { cx, cy: top - depth / 2, hw, hh: depth / 2, p: 5 + (2 - 5) * a };
-  };
+  const zE = zv + 0.36;
+  const rIn = pvc ? r + 0.0003 : 0.0715, rEnd = pvc ? rIn + 0.003 : 0.0745; // socket round the PVC, or a spigot inside the flex
+  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.22, spOut: 0.0745, spIn: 0.0715 });
+  const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
-    const n = 72, m = 60, pos = [], idx = [];
-    for (let i = 0; i <= m; i++) {
-      const z = zBack + ((zE - zBack) * i) / m, q = shoeSec(z);
-      for (let k = 0; k < n; k++) {
-        const th = (k / n) * 2 * PI, c = Math.cos(th), sn = Math.sin(th), e = 2 / q.p;
-        pos.push(q.cx + q.hw * Math.sign(c) * Math.abs(c) ** e, q.cy + Math.max(q.hh, 0.0005) * Math.sign(sn) * Math.abs(sn) ** e, z);
-      }
-    }
-    for (let i = 0; i < m; i++) for (let k = 0; k < n; k++) { const a = i * n + k, b = i * n + ((k + 1) % n); idx.push(a, a + n, b, b, a + n, b + n); }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-    const shoe = new THREE.Mesh(g, MAT.asaWhite);
-    { // a thin grey silhouette so the white print reads against the white ceiling
-      const og = g.clone(), P2 = og.attributes.position, N2 = og.attributes.normal;
-      for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
-      const ol = new THREE.Mesh(og, new THREE.MeshBasicMaterial({ color: 0x8d8b84, side: THREE.BackSide }));
-      ol.raycast = () => {};
-      grp.add(ol);
-    }
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One smooth printed piece in white ASA or PETG, about ${Math.round((zE - zBack) * 1000)} long × 200 wide × ${Math.round(2 * rEnd * 1000)} deep. Its flat top covers the old ~170 mm grille opening, screwed up through a lip into the grille's frame, with a Ø150 spigot up into the bathroom duct (foil-taped). Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. ${pvc100 ? 'It narrows from the Ø150 duct to ' : 'It ends '}${pvc ? `in a Ø${pipeOD} socket for the ${pipeDN} PVC` : 'in a Ø150 spigot for the flex'}. Prints best standing on its round end; it needs about ${Math.round((zE - zBack) * 1000)} mm of height, or print it as two halves split along the top`);
+    const shoe = printMesh(shoeB, MAT.asaWhite);
+    const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Its flat top covers the old ~170 mm grille opening, with a Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (50 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(shoe);
-    if (!pvc) grp.add(tip(cylBetween(0.075, V(xr, yAt(zE), zE - 0.002), V(xr, yAt(zE), zE + 0.06), MAT.asaWhite, 48), 'Ceiling shoe spigot', 'Ø150 spigot inside the flex, band-clamped and taped'));
+    const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
+    for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
+    const ol = new THREE.Mesh(og, new THREE.MeshBasicMaterial({ color: 0x8d8b84, side: THREE.BackSide }));
+    ol.raycast = () => {};
+    grp.add(ol);
   }
   const runLen = zT - zE;
   let path = [];
-  for (let i = 0; i <= 20; i++) { const z = zBack + 0.1 + ((zE - zBack - 0.1) * i) / 20, q = shoeSec(z); path.push(V(q.cx, q.cy, z)); }
+  for (let i = 0; i <= 20; i++) { const a = i / 20, z = zv + (zE - zv) * a, e = a * a * (3 - 2 * a); path.push(V(xv + (xr - xv) * e, (H - 0.06) + (yAt(zE) - (H - 0.06)) * e, z)); }
   if (pvc) {
     const seg = cylBetween(r, V(xr, yAt(zE - 0.05), zE - 0.05), V(xr, yAt(zT), zT), MAT.pvc, 48);
     tip(seg, 'PVC exhaust pipe', `${pipeDN} DWV PVC (Ø${pipeOD} OD), one straight ${runLen.toFixed(2)} m length between the two printed parts, 13 mm off the brick and falling 1° (about ${Math.round((yAt(zE) - yAt(zT)) * 1000)} mm) towards the leg so condensation drains out of the outlet. Push-fit into the printed sockets on silicone, so it comes out for cleaning`);
@@ -2787,14 +2769,14 @@ function buildExhaust() {
     path.push(V(xr, yAt(zE), zE), V(xr, yAt(zT), zT));
     for (let z = zE; z < zT; z += 0.05) path.push(V(xr, yAt(z), z));
   } else {
-    const pts = [V(xr, yAt(zE), zE)];
+    const pts = [V(xr, yAt(zE), zE - 0.045)];
     let prev = zE;
     for (let z = zE + 0.45; z < zT - 0.25; z += 0.9) { const mz = (prev + z) / 2; pts.push(V(xr, yAt(mz) - 0.015, mz), V(xr, yAt(z), z)); prev = z; }
     pts.push(V(xr, yAt((prev + zT) / 2) - 0.01, (prev + zT) / 2), V(xr, yAt(zT), zT));
     const duct = tube(pts, r, MAT.foil, 200, 28);
     tip(duct, 'Insulated flexible duct', `Ø150 insulated flex (about 200 over the lagging, which keeps the bathroom air from condensing in the nook), ${runLen.toFixed(2)} m between the two printed parts, pulled taut between the corner clamps and falling about 1° towards the leg. Band-clamped and taped onto the printed spigots at each end`);
     grp.add(duct);
-    for (const z of [zE + 0.03, zT - 0.03]) grp.add(tip(cylBetween(r + 0.003, V(xr, yAt(z), z - 0.008), V(xr, yAt(z), z + 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end'));
+    for (const z of [zE - 0.025, zT - 0.025]) grp.add(tip(cylBetween(r + 0.003, V(xr, yAt(z), z - 0.008), V(xr, yAt(z), z + 0.008), MAT.ss, 40), 'Band clamp', 'Stainless worm-drive clamp over the duct end'));
     path.push(...new THREE.CatmullRomCurve3(pts).getSpacedPoints(80));
   }
   exhaustPath = { pts: path, r };
@@ -2806,24 +2788,25 @@ function buildExhaust() {
     tip(ring, 'Corner clamp', 'Holds the run up in the ceiling/brick corner. Type and fixings to suit');
     grp.add(ring);
   }
-  // printed transition: round to the 50 × 240 slot, with a flange stopping on the sleeve and a spigot into it
-  const zStop = S.z0 - 0.003;
-  grp.add(tip(pvc ? cylBetween(rEnd, V(xr, yAt(zT), zT - 0.05), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48) : cylBetween(0.075, V(xr, yAt(zT), zT - 0.06), V(xr, yAt(zT), zT + 0.004), MAT.asa, 48), 'Transition socket', pvc ? `Takes the Ø${pipeOD} PVC on silicone` : 'Ø150 spigot inside the flex, band-clamped'));
-  const loft = loftRoundToRect(V(xr, yAt(zT), zT + 0.004), rEnd, V(S.xc, S.yc, zStop - 0.004), EXH.slotW + 2 * EXH.wall + 0.004, EXH.slotH + 2 * EXH.wall + 0.004, MAT.asa);
-  tip(loft, 'Slot transition (print 2, black)', `Black ASA to match the shutter, about ${Math.round((zStop - zT) * 1000)} mm long: round to the 50 × 240 slot, stepping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick. Its floor only ever falls, so condensate runs on out. A flange stops on the sleeve end and a 40 mm spigot goes into the sleeve with an EPDM cord in a groove`);
-  grp.add(loft);
-  const fl = boxAt(S.x0 - 0.006, S.y0 - 0.008, zStop - 0.004, Math.min(W - 0.002, S.x1 + 0.006), S.y1 + 0.008, zStop, MAT.asa);
-  tip(fl, 'Transition flange', 'Stops on the end of the sleeve; neutral-cure silicone or an EPDM gasket between'); grp.add(fl);
-  grp.add(boxAt(S.x0 + EXH.wall + 0.0005, S.y0 + EXH.wall + 0.0005, zStop, S.x1 - EXH.wall - 0.0005, S.y1 - EXH.wall - 0.0005, zStop + 0.04, MAT.asa));
-  // printed outlet cowl outside: slides over the sleeve, turns the air down, insect mesh across the bottom
+  // PRINT 2 (black): round to the 50 × 240 slot, a flange that stops on the sleeve end, a spigot into the sleeve
+  const trB = transitionSolid({ xr, yT: yAt(zT), zT, rOut: rEnd, rIn, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W });
   {
-    const t = 0.0025, x0 = S.x0 - 0.001 - t, x1 = S.x1 + 0.001 + t, zb = S.z1 - 0.008, zf = L.dumpJamb.z1 + 0.075, yb = S.y0 - 0.07, yt = S.y1 + 0.001 + t;
-    const parts = [[x0, yb, zf - t, x1, yt, zf], [x0, yt - t, zb, x1, yt, zf], [x0, yb, zb, x0 + t, yt, zf], [x1 - t, yb, zb, x1, yt, zf], [x0, S.y0 - 0.001 - t, zb, x1, S.y0 - 0.001, S.z1 + 0.002]];
-    for (const q of parts) { const m = boxAt(...q, MAT.asa); tip(m, 'Outlet cowl', `Small third print in black ASA (UV-stable), ${Math.round((x1 - x0) * 1000)} wide so it sits in the 70 mm strip between the brick and the side frame. Slides 8 mm over the sleeve on silicone, turns the air straight down, with stainless insect mesh across the bottom and a light flap so wind cannot push back in`); grp.add(m); }
-    const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0 - 2 * t, zf - t - zb), MAT.mesh);
-    mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf - t) / 2);
+    const m = printMesh(trB, MAT.asa);
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC` : 'a Ø149 spigot inside the flex'}, sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    grp.add(m);
+  }
+  // PRINT 3 (black): the outlet cowl outside, slid over the sleeve, turning the air down; stainless insect mesh across the bottom
+  const cwB = cowlSolid({ S, zLeg: L.dumpJamb.z1, t: 0.0025 });
+  {
+    const m = printMesh(cwB, MAT.asa);
+    tip(m, 'Outlet cowl (print 3, black)', `Small print in black ASA (UV-stable), ${Math.round((S.x1 - S.x0 + 0.007) * 1000)} wide so it sits in the 70 mm strip between the brick and the side frame. Slides 8 mm over the sleeve on silicone and turns the air straight down; glue stainless insect mesh across the open bottom`);
+    grp.add(m);
+    const t = 0.0025, x0 = S.x0 - 0.001, x1 = S.x1 + 0.001, zb = S.z1 - 0.008, zf = L.dumpJamb.z1 + 0.075 - t, yb = S.y0 - 0.07;
+    const mesh2 = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, zf - zb), MAT.mesh);
+    mesh2.rotation.x = -PI / 2; mesh2.position.set((x0 + x1) / 2, yb + 0.002, (zb + zf) / 2);
     tip(mesh2, 'Insect mesh', 'Stainless mesh across the cowl outlet'); grp.add(mesh2);
   }
+  exhaustPrints = { shoe: shoeB, transition: trB, cowl: cwB, route: cfg.exhaust.route, pipeOD };
   G.exhaust.add(grp);
 }
 function buildDumpJamb(L, grp) {
@@ -3473,6 +3456,66 @@ function loadJsPdf() {
   });
   return jspdfLoading;
 }
+// Offer a generated file: inside claude.ai through the page's downloads capability, elsewhere as a plain download
+let dlCap;
+async function saveFile(filename, blob) {
+  if (dlCap === undefined) {
+    try { dlCap = window.claude?.use ? await Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 4000))]) : null; } catch { dlCap = null; }
+  }
+  if (dlCap) {
+    try { await dlCap.save({ filename, data: blob }); return 'saved'; }
+    catch (e) { if (e?.code === 'declined') return 'declined'; if (!['unavailable', 'not_granted', 'capability_disabled', 'capability_removed'].includes(e?.code)) throw new Error(e?.message || e?.code || 'save failed'); }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return 'saved';
+}
+async function exportPrints(btn) {
+  const P = exhaustPrints;
+  if (!P) return;
+  const old = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'Building the print files…'; }
+  try {
+    const tag = { pvc: 'DN150-PVC', pvc100: 'DN100-PVC', flex: 'flex-150' }[P.route] || P.route;
+    const parts = [
+      ['1-ceiling-shoe-white', 'Ceiling shoe (print 1, white)', P.shoe],
+      ['2-slot-transition-black', 'Slot transition (print 2, black)', P.transition],
+      ['3-outlet-cowl-black', 'Outlet cowl (print 3, black)', P.cowl],
+    ];
+    const files = [];
+    const sizes = [];
+    for (const [file, name, B] of parts) {
+      const c = B.check();
+      if (c.badEdges) throw new Error(`${name} is not a closed solid (${c.badEdges} open edges)`);
+      files.push({ name: `${file}.step`, data: toSTEP(B, name, `${file}.step`) });
+      files.push({ name: `${file}.stl`, data: toSTL(B, name) });
+      const mm = solidMM(B), ext = [0, 1, 2].map((k) => Math.max(...mm.v.map((v) => v[k])));
+      sizes.push(`${name}: ${ext.map((x) => Math.round(x)).join(' x ')} mm (x across, y up, z towards the opening, as installed), ${(c.volume * 1e6).toFixed(0)} cm3 of plastic`);
+    }
+    files.push({ name: 'README.txt', data: [
+      `Bathroom exhaust prints for the brew nook, ${P.route === 'flex' ? 'Ø150 insulated flex' : `DN${P.route === 'pvc100' ? 100 : 150} PVC (Ø${P.pipeOD})`} run.`,
+      'Each part comes as STEP (a faceted solid for CAD: Fusion, FreeCAD, Onshape, SolidWorks) and STL (for the slicer). Millimetres, as installed.',
+      '', ...sizes, '',
+      'All walls are 3 mm: set enough perimeters to print them solid (about 7 at 0.45 mm line width).',
+      'Print 1, ceiling shoe: white PETG or ASA. It is long: print it standing on its round end',
+      '  with tree supports under the flat top, or cut it in two in CAD across the middle and glue with a sleeve. Push the Ø149 spigot up into the',
+      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 50 mm into its socket on silicone.',
+      'Print 2, slot transition: black ASA (sun and heat), 3 mm walls. Print it standing on the flange. EPDM foam tape on the flange face,',
+      '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
+      'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',
+      '  then glue stainless insect mesh across the open bottom.',
+      'All three follow the planner\'s current settings: change the nook or the pipe there and download again.', '',
+    ].join('\r\n') });
+    const r = await saveFile(`brew-nook-exhaust-prints-${tag}.zip`, makeZip(files));
+    if (btn) btn.textContent = r === 'declined' ? 'Download cancelled' : 'Saved: STEP + STL in a zip';
+  } catch (e) {
+    if (btn) btn.textContent = 'Export failed: ' + e.message;
+  } finally {
+    if (btn) setTimeout(() => { btn.disabled = false; btn.textContent = old; }, 3000);
+  }
+}
 async function exportFabPdf(btn) {
   const D = fabData();
   if (!D) return;
@@ -3482,8 +3525,8 @@ async function exportFabPdf(btn) {
     const jsPDF = await loadJsPdf();
     D.views = renderUFrameViews();
     const doc = makeFabPdf(jsPDF, D);
-    doc.save(`U-frame-fabrication-A3-${D.date}.pdf`);
-    if (btn) btn.textContent = 'Saved: U-frame drawings (A3 PDF)';
+    const r = await saveFile(`U-frame-fabrication-A3-${D.date}.pdf`, doc.output('blob'));
+    if (btn) btn.textContent = r === 'declined' ? 'Download cancelled' : 'Saved: U-frame drawings (A3 PDF)';
   } catch (e) {
     if (btn) btn.textContent = 'PDF failed: ' + e.message;
   } finally {
@@ -3567,7 +3610,7 @@ function buildPanel() {
   // Mounting
   const seg = h('div', { class: 'seg', id: 'mountSeg', role: 'group', 'aria-label': 'Mounting option' });
   for (const [k, M] of Object.entries(MOUNTS)) {
-    seg.append(h('button', { type: 'button', 'data-m': k, 'aria-pressed': String(cfg.shutter.mount === k), onclick: () => { cfg.shutter.mount = k; schedule('shutter'); } }, h('b', {}, M.letter), h('span', {}, M.name)));
+    seg.append(h('button', { type: 'button', 'data-m': k, 'aria-pressed': String(cfg.shutter.mount === k), onclick: () => { cfg.shutter.mount = k; schedule('shutter'); buildModeButtons(); } }, h('b', {}, M.letter), h('span', {}, M.name)));
   }
   root.append(section('mount', 'Mounting', 'kept off the wet slab', true, [
     seg,
@@ -3622,9 +3665,9 @@ function buildPanel() {
     ),
     h('div', { class: 'item' },
       h('div', { class: 'item-top' }, h('b', {}, 'Bathroom exhaust'), h('small', {}, 'Ø150 from the ceiling vent')),
-      selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['pvc100', 'DN100 PVC pipe (Ø110), slimmer'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); }),
+      selRow('exRoute', 'Run to the outside', [['pvc', 'DN150 PVC pipe (Ø160), rigid and tidy'], ['pvc100', 'DN100 PVC pipe (Ø110), slimmer'], ['flex', 'Ø150 insulated flexible duct'], ['none', 'Not ducted (vents into the nook)']], () => cfg.exhaust.route, (v) => { cfg.exhaust.route = v; schedule('shutter', 'exhaust', 'dims'); buildModeButtons(); }),
       h('p', { class: 'note' }, 'A white printed shoe at the ceiling turns it towards the brick; a black printed transition takes it through a sleeve in the top of the brick-side leg (option C only), out a printed cowl.'),
-      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: () => goView('exhaust') }, 'Show me the ceiling shoe')),
+      h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn', onclick: (e) => exportPrints(e.currentTarget) }, 'Download the 3 prints (STEP + STL)')),
     ),
     h('div', { class: 'items', id: 'itemsList' }),
   ]));
@@ -3812,7 +3855,8 @@ const VIEWS = {
   head: { label: 'Headbox', hidden: true, get: ({ W, D, H }) => (cfg.shutter.mount === 'face'
     ? { pos: [W * 0.75, H - 0.55, D + 1.6], tgt: [W * 0.25, H + 0.1, D + 0.05], cut: { hideLeft: false, hideCeiling: false } }
     : { pos: [W * 0.55, H - 1.2, D - 2.0], tgt: [W * 0.2, H - 0.3, D - 0.1], cut: { hideLeft: false, hideCeiling: false } }) },
-  exhaust: { label: 'Exhaust', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.45, H - 0.915, 1.05], tgt: [W - 0.21, H - 0.065, 0.42], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
+  slot: { label: 'Black piece', hidden: true, get: ({ W, H, D }) => ({ pos: [W - 0.75, H - 0.72, D - 0.62], tgt: [W - 0.07, H - 0.2, D - 0.12], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
+  exhaust: { label: 'White piece', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.45, H - 0.915, 1.05], tgt: [W - 0.21, H - 0.065, 0.42], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
   base: { label: 'Base', hidden: true, get: ({ W, D }) => ({ pos: [W * 0.45, 0.55, D - 0.85], tgt: [0.05, 0.06, layout ? layout.zs : D], cut: { hideLeft: false } }) },
 };
 let tween = null;
@@ -3848,7 +3892,11 @@ function stepTween(now) {
 function buildModeButtons() {
   const bar = document.getElementById('modes');
   bar.replaceChildren(h('button', { type: 'button', 'data-mountmode': '', 'aria-pressed': String(!!cfg.view.mountMode), title: 'Fade everything except brackets, posts and fixings',
-    onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; schedule('mode'); } }, 'Mounting'));
+    onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; schedule('mode'); } }, 'Mounting'),
+    ...(exhaustOn() ? [
+      h('button', { type: 'button', 'data-v': 'exhaust', title: 'Fly to the white printed shoe at the ceiling vent', onclick: () => goView('exhaust') }, 'White piece'),
+      h('button', { type: 'button', 'data-v': 'slot', title: 'Fly to the black printed transition at the leg', onclick: () => goView('slot') }, 'Black piece'),
+    ] : []));
 }
 function buildViewButtons() {
   const nav = document.getElementById('views');
@@ -4043,7 +4091,7 @@ function start(data) {
   resize();
   goView('overview', true);
   requestAnimationFrame(loop);
-  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), issues, goView, schedule, renderer, scene, camera, controls };
+  window.__nook = { cfg: () => cfg, layout: () => layout, dims: () => dimsM(), pickAt: (x, y) => { const r = pick({ clientX: x, clientY: y }); return r ? r.obj.userData.tip.title + ' @ ' + r.point.toArray().map((v) => v.toFixed(3)).join(',') : null; }, prints: () => exhaustPrints, printsIO: () => ({ toSTEP, toSTL, makeZip, solidMM }), issues, goView, schedule, renderer, scene, camera, controls };
 }
 
 window.claude?.hot?.snapshot?.(() => ({ cfg }));

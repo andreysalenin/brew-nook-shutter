@@ -2479,7 +2479,7 @@ const DUMP_R = 0.0275; // 55 mm OD, foam wrapped
 // Bathroom exhaust (Ø150 behind a ~170 square ceiling grille), ducted out through the top of leg 2: a 50 × 240 slot
 // (12 000 mm², about 68 % of Ø150) in a seal-welded 2 mm 316 sleeve, 37 mm off the brick so it fits the 70 mm strip
 // between the brick and the side frame, its top 45 mm below DATUM 0 (the top of the U)
-const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, fall: Math.tan(PI / 180) };
+const EXH = { shoeLen: 0.22, minDrop: 0.064, slotW: 0.050, slotH: 0.240, wall: 0.002, top: 0.045, xc: 0.037, proud: 0.010, ventX: 0.22, ventZ: 0.42, grille: 0.17, spigotWall: 0.002, fall: Math.tan(PI / 180) };
 const FIX_PITCH = 0.48, FIX_END = 0.12; // U-frame side-frame fixings: 120 + 480 × 5 + 120 on the 2640 right leg
 const DUMP_JAMB = 0.075; // 75 × 75 316 SHS dump jamb against the brick
 function dumpCentre(W) { return layout?.dumpJamb?.xc ?? W - DUMP_JAMB / 2; }
@@ -2845,16 +2845,16 @@ function buildExhaust() {
   if (typeof slotTransitionModel === 'function') {
     try {
       trModel = slotTransitionModel({ W, H, zv, zT, route: cfg.exhaust.route, Lb: (S.z0 - 0.006) - zT, gap: H - (yA + r), fall: EXH.fall,
-        slot: { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - 0.003, b: (EXH.slotH - 0.001) / 2 - 0.003, n: 10 } });
+        slot: { xc: S.xc, yc: (S.y0 + S.y1) / 2, a: (EXH.slotW - 0.001) / 2 - EXH.spigotWall, b: (EXH.slotH - 0.001) / 2 - EXH.spigotWall, n: 10 } });
       if (!trModel.ok) trModel = null;
     } catch (e) { console.warn('slot transition model failed', e); trModel = null; }
   }
-  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, model: trModel });
+  const trB = transitionSolid({ xr, yT: yAt(zT), zT, fall: EXH.fall, t: 0.003, S, slotW: EXH.slotW, slotH: EXH.slotH, W, mode: pmode, riPipe, rSock: rIn, sockLen: 0.05, tSp: EXH.spigotWall, model: trModel });
   {
     const m = printMesh(trB, MAT.asa);
     m.userData.role = 'printB';
     const ft = trB.flow.summary;
-    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls: ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot goes 38 mm into the sleeve. Download it as STEP or STL from Outputs`);
+    tip(m, 'Slot transition (print 2, black)', `Black ASA to match the shutter, 3 mm walls (2 mm on the spigot into the sleeve, for more slot area): ${pvc ? `a 50 deep socket for the Ø${pipeOD} PVC, with a stop so the bore runs on flush` : 'a 50 mm Ø149 spigot inside the flex'}. A ${Math.round(ft.length)} mm flow path, every section across it ${Math.round(ft.areaMin)}–${Math.round(ft.areaMax)} mm² (pipe ${Math.round(ft.areaIn)} to slot ${Math.round(ft.areaOut)}, eased in smoothly), sweeping ${Math.round(Math.max(0, yAt(zT) - S.yc) * 1000)} mm down and ${Math.round(Math.abs(xr - S.xc) * 1000)} mm towards the brick into the 50 × 240 slot. Its floor only ever falls, so condensate runs on out. A 4 mm flange stops 2 mm off the sleeve end (EPDM foam tape or neutral-cure silicone between) and a 49 × 239 spigot with 2 mm walls goes 38 mm into the sleeve. Download it as STEP or STL from Outputs`);
     grp.add(m);
   }
   // PRINT 3 (black): the outlet cowl outside, slid over the sleeve, turning the air down; stainless insect mesh across the bottom
@@ -3575,7 +3575,8 @@ async function exportPrints(btn) {
       `Bathroom exhaust prints for the brew nook, ${P.route === 'flex' ? 'Ø150 insulated flex' : `DN${P.route === 'pvc100' ? 100 : 150} PVC (Ø${P.pipeOD})`} run.`,
       'Each part comes as STEP (a faceted solid for CAD: Fusion, FreeCAD, Onshape, SolidWorks) and STL (for the slicer). Millimetres, as installed.',
       '', ...sizes, '',
-      'All walls are 3 mm: set enough perimeters to print them solid (about 7 at 0.45 mm line width).',
+      'Walls are 3 mm (2 mm on the black spigot into the sleeve): set enough perimeters to print them solid (7 at 0.45 mm line width;',
+      '  the 2 mm spigot walls come out at 4 to 5).',
       'Print 1, ceiling shoe: white PETG or ASA. Print it upside down, standing on the end of its Ø149 spigot, with tree supports',
       '  under the flange and the outside of the bend. Push the spigot up into the bathroom duct, foil-tape it, VHB tape on the flange.',
       '  The pipe goes 40 mm into its socket on silicone and butts against the stop, so the bore runs on flush.',
@@ -4025,6 +4026,52 @@ panelToggle.addEventListener('click', () => {
 /* =====================================================================
    Camera views
    ===================================================================== */
+// the frame, its fixings and the shutter it carries (not the joists, which run deep into the ceiling): their
+// vertices in world space, thinned to a few thousand, so the view fits what is drawn rather than a bounding box
+function mountPoints() {
+  const meshes = [];
+  for (const g of Object.values(G)) g.traverseVisible((o) => { if (o.isMesh && o.geometry?.attributes?.position && ['struct', 'fix', 'shutter'].includes(roleOf(o))) meshes.push(o); });
+  const total = meshes.reduce((n, o) => n + o.geometry.attributes.position.count * (o.isInstancedMesh ? o.count : 1), 0), stride = Math.max(1, Math.ceil(total / 6000)), pts = [];
+  const im = new THREE.Matrix4(), mw = new THREE.Matrix4();
+  for (const o of meshes) {
+    o.updateWorldMatrix(true, false);
+    const pa = o.geometry.attributes.position, nInst = o.isInstancedMesh ? o.count : 1;
+    // instanced parts (screws, anchors): each copy's vertices go through its own instance matrix
+    for (let k = 0; k < nInst; k++) {
+      if (o.isInstancedMesh) { o.getMatrixAt(k, im); mw.multiplyMatrices(o.matrixWorld, im); } else mw.copy(o.matrixWorld);
+      for (let i = 0; i < pa.count; i += stride) pts.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(mw));
+    }
+  }
+  if (!pts.length) { const { W, H, D } = dimsM(); pts.push(V(0, 0, D - 0.1), V(W, H + 0.25, D + 0.25)); }
+  return pts;
+}
+// a camera position looking along -dir that fits the points into the part of the canvas the HUD leaves free
+function fitView(pts, dir, cut) {
+  const cv = renderer.domElement.getBoundingClientRect(), cw = cv.width || 1, ch = cv.height || 1;
+  const rectOf = (sel) => { const e = document.querySelector(sel); const r = e && !e.hidden ? e.getBoundingClientRect() : null; return r && r.height > 0 ? r : null; };
+  const hud = rectOf('.hud'), bars = ['#views', '#modes'].map(rectOf).filter(Boolean), m = 14;
+  const top = Math.min(ch * 0.5, (hud ? hud.bottom - cv.top : 0) + m), bot = Math.max(top + 80, (bars.length ? Math.min(...bars.map((r) => r.top)) - cv.top : ch) - m);
+  const nx0 = (m / cw) * 2 - 1, nx1 = ((cw - m) / cw) * 2 - 1, ny0 = 1 - (bot / ch) * 2, ny1 = 1 - (top / ch) * 2;
+  const cam = camera.clone(); cam.aspect = cw / ch; cam.updateProjectionMatrix();
+  const d = dir.clone().normalize(), tgt = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3()), q = new THREE.Vector3();
+  const ext = (s) => {
+    cam.position.copy(tgt).addScaledVector(d, s); cam.up.set(0, 1, 0); cam.lookAt(tgt); cam.updateMatrixWorld(true);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { q.copy(p).project(cam); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    return { x0, x1, y0, y1 };
+  };
+  let s = 3;
+  for (let it = 0; it < 4; it++) {
+    let lo = 0.3, hi = 40;
+    for (let k = 0; k < 40; k++) { s = (lo + hi) / 2; const e = ext(s); if (e.x1 - e.x0 <= nx1 - nx0 && e.y1 - e.y0 <= ny1 - ny0) hi = s; else lo = s; }
+    s = hi;
+    // slide sideways so the box sits in the middle of the free part of the screen
+    const e = ext(s), th = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * s;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    tgt.addScaledVector(right, (((e.x0 + e.x1) - (nx0 + nx1)) / 2) * th * cam.aspect).addScaledVector(up, (((e.y0 + e.y1) - (ny0 + ny1)) / 2) * th);
+  }
+  return { pos: tgt.clone().addScaledVector(d, s).toArray(), tgt: tgt.toArray(), cut };
+}
 const VIEWS = {
   overview: { label: 'Overview', get: ({ W, D }) => ({ pos: [-4.3, 3.0, D + 3.0], tgt: [W * 0.6, 0.9, D * 0.48], cut: { hideLeft: true, hideCeiling: false, hideRight: false } }) },
   outside: { label: 'Outside', get: ({ W, D }) => ({ pos: [W * 0.28, 1.8, D + 5.0], tgt: [W * 0.55, 1.4, D - 0.3], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
@@ -4036,6 +4083,7 @@ const VIEWS = {
     : { pos: [W * 0.55, H - 1.2, D - 2.0], tgt: [W * 0.2, H - 0.3, D - 0.1], cut: { hideLeft: false, hideCeiling: false } }) },
   slot: { label: 'Black piece', hidden: true, get: ({ W, H, D }) => ({ pos: [W - 0.75, H - 0.72, D - 0.62], tgt: [W - 0.07, H - 0.2, D - 0.12], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
   exhaust: { label: 'White piece', hidden: true, get: ({ W, H }) => ({ pos: [W - 0.5, H - 0.6, 0.98], tgt: [W - 0.18, H - 0.08, 0.5], cut: { hideLeft: false, hideCeiling: false, hideRight: false } }) },
+  uframe: { label: 'U-frame', hidden: true, fit: true, get: () => fitView(mountPoints(), V(-0.7, 0.4, 1), { hideLeft: false, hideCeiling: false, hideRight: false }) },
   base: { label: 'Base', hidden: true, get: ({ W, D }) => ({ pos: [W * 0.45, 0.55, D - 0.85], tgt: [0.05, 0.06, layout ? layout.zs : D], cut: { hideLeft: false } }) },
 };
 let tween = null;
@@ -4053,7 +4101,7 @@ function goView(name, instant = false) {
   const toPos = V(...v.pos);
   // pull back on tall, narrow screens so the nook still fits
   const asp = camera.aspect || 1.5;
-  if (asp < 1.25 && name !== 'plan') toPos.sub(toTgt).multiplyScalar(Math.pow(clamp(1.25 / asp, 1, 2.6), 0.8)).add(toTgt);
+  if (asp < 1.25 && name !== 'plan' && !V0.fit) toPos.sub(toTgt).multiplyScalar(Math.pow(clamp(1.25 / asp, 1, 2.6), 0.8)).add(toTgt);
   if (instant || reduceMotion) {
     camera.position.copy(toPos); controls.target.copy(toTgt); controls.update(); requestRender();
     return;
@@ -4098,8 +4146,13 @@ function updateVent() {
 }
 function buildModeButtons() {
   const bar = document.getElementById('modes');
-  bar.replaceChildren(h('button', { type: 'button', 'data-mountmode': '', 'aria-pressed': String(!!cfg.view.mountMode), title: 'Fade everything except brackets, posts and fixings',
-    onclick: () => { cfg.view.mountMode = !cfg.view.mountMode; cfg.view.focus = null; schedule('mode'); } }, 'Mounting'),
+  const frameName = { face: 'U-frame', portal: 'Portal frame', wall: 'Posts' }[cfg.shutter.mount] || 'Mounting';
+  bar.replaceChildren(h('button', { type: 'button', 'data-mountmode': '', 'aria-pressed': String(!!cfg.view.mountMode), title: `Show the ${frameName.toLowerCase()} and its fixings with everything else faded, framed to fit the screen`,
+    onclick: () => {
+      cfg.view.mountMode = !cfg.view.mountMode; cfg.view.focus = null; schedule('mode');
+      // frame it once the legend is showing (the free part of the screen depends on it)
+      if (cfg.view.mountMode) requestAnimationFrame(() => requestAnimationFrame(() => goView('uframe')));
+    } }, frameName),
     ...(exhaustOn() ? [['white', 'White piece', 'exhaust', 'X-ray the white printed shoe at the ceiling vent, with its flow path and sections'], ['black', 'Black piece', 'slot', 'X-ray the black printed transition at the leg, with its flow path and sections']].map(([k, label, view, title]) =>
       h('button', { type: 'button', 'data-focus': k, 'aria-pressed': String(cfg.view.focus === k), title, onclick: () => toggleFocus(k) }, label)) : []));
 }

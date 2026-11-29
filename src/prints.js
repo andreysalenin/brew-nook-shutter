@@ -431,7 +431,8 @@ function transitionSolid(p) {
   const { xr, yT, zT, fall, t, S, slotW, slotH, W, mode, riPipe, rSock, sockLen } = p;
   const N = RR_N, M = 80;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
-  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
+  const tSp = p.tSp ?? t; // the spigot into the sleeve can be thinner than the duct
+  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - tSp, hI = spH - tSp, nS = 10;
   const cx = S.xc, cy = (S.y0 + S.y1) / 2;
   const P0 = [xr, yT, zT], th0 = -Math.atan(fall);
   // pitch eases from the pipe's fall to level with an S-bump; heading is an S-bump: unknowns L, pitch bump, heading bump
@@ -449,7 +450,8 @@ function assembleTransition(p, D, centreAt, extra) {
   const { t, S, slotW, slotH, W, mode, rSock, sockLen } = p;
   const N = D.inner[0].length, M = D.inner.length - 1;
   const zF0 = S.z0 - 0.002 - 0.004, zF1 = S.z0 - 0.002, zS = zF1 + 0.038;
-  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - t, hI = spH - t, nS = 10;
+  const tSp = p.tSp ?? t; // the spigot into the sleeve can be thinner than the duct
+  const spW = (slotW - 0.001) / 2, spH = (slotH - 0.001) / 2, wI = spW - tSp, hI = spH - tSp, nS = 10;
   const cx = S.xc, cy = (S.y0 + S.y1) / 2;
   const B = new SolidBuilder();
   const q0 = D.F[0], i0 = D.inner[0], o0 = D.outer[0];

@@ -7523,28 +7523,41 @@ function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); 
 function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function norm(a) { const l = Math.hypot(...a); return a.map((v) => v / l); }
 
-// a rounded rectangle in a plane z = const (x right, y up), always the same 80 points in the same places:
-// starting at the middle of the top edge and running anticlockwise. TOP_RUN lists the points on the flat top.
-const RR = { topL: 8, arcTL: 8, left: 6, arcBL: 10, bottom: 16, arcBR: 10, right: 6, arcTR: 8, topR: 8 };
-const RR_N = Object.values(RR).reduce((a, b) => a + b, 0);
-const RR_TOP = [...Array.from({ length: RR.topR }, (_, i) => RR_N - RR.topR + i), ...Array.from({ length: RR.topL + 1 }, (_, i) => i)];
+// a rounded rectangle in a plane z = const (x right, y up), sampled at RR_N points evenly spaced along its outline,
+// starting at the middle of the top edge and running anticlockwise. Evenly spaced points pair up with evenly spaced
+// points on a circle (circleLike), so the round ends stay truly round and every loft is smooth
+const RR_N = 128;
 function rrOffsets(w, h, rT, rB) {
-  const out = [], hw = w / 2, hh = h / 2;
-  const line = (n, x0, y0, x1, y1) => { for (let i = 0; i < n; i++) out.push([x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]); };
-  const arc = (n, cx, cy, r, a0, a1) => { for (let i = 0; i < n; i++) { const a = a0 + ((a1 - a0) * i) / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } };
-  line(RR.topL, 0, hh, -hw + rT, hh);
-  arc(RR.arcTL, -hw + rT, hh - rT, rT, Math.PI / 2, Math.PI);
-  line(RR.left, -hw, hh - rT, -hw, -hh + rB);
-  arc(RR.arcBL, -hw + rB, -hh + rB, rB, Math.PI, 1.5 * Math.PI);
-  line(RR.bottom, -hw + rB, -hh, hw - rB, -hh);
-  arc(RR.arcBR, hw - rB, -hh + rB, rB, 1.5 * Math.PI, 2 * Math.PI);
-  line(RR.right, hw, -hh + rB, hw, hh - rT);
-  arc(RR.arcTR, hw - rT, hh - rT, rT, 0, Math.PI / 2);
-  line(RR.topR, hw - rT, hh, 0, hh);
+  const hw = w / 2, hh = h / 2, dense = [];
+  const line = (n, x0, y0, x1, y1) => { for (let i = 0; i < n; i++) dense.push([x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]); };
+  const arc = (n, cx, cy, r, a0, a1) => { for (let i = 0; i < n; i++) { const a = a0 + ((a1 - a0) * i) / n; dense.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } };
+  line(200, 0, hh, -hw + rT, hh); arc(60, -hw + rT, hh - rT, rT, Math.PI / 2, Math.PI);
+  line(400, -hw, hh - rT, -hw, -hh + rB); arc(60, -hw + rB, -hh + rB, rB, Math.PI, 1.5 * Math.PI);
+  line(400, -hw + rB, -hh, hw - rB, -hh); arc(60, hw - rB, -hh + rB, rB, 1.5 * Math.PI, 2 * Math.PI);
+  line(400, hw, -hh + rB, hw, hh - rT); arc(60, hw - rT, hh - rT, rT, 0, Math.PI / 2);
+  line(200, hw - rT, hh, 0, hh);
+  dense.push([0, hh]);
+  const cum = [0];
+  for (let i = 1; i < dense.length; i++) cum.push(cum[i - 1] + Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]));
+  const L = cum[cum.length - 1], out = [];
+  let j = 0;
+  for (let k = 0; k < RR_N; k++) {
+    const s = (L * k) / RR_N;
+    while (cum[j + 1] < s) j++;
+    const f = (s - cum[j]) / (cum[j + 1] - cum[j] || 1);
+    out.push([dense[j][0] + (dense[j + 1][0] - dense[j][0]) * f, dense[j][1] + (dense[j + 1][1] - dense[j][1]) * f]);
+  }
   return out;
 }
-// the same points pushed out onto a circle of radius r, each along its own direction from the centre
-function circleLike(offs, r) { return offs.map(([x, y]) => { const a = Math.atan2(y, x); return [r * Math.cos(a), r * Math.sin(a)]; }); }
+// the contiguous run of points on the flat top (by index, running from the right end to the left end)
+function topRun(offs) {
+  const hh = Math.max(...offs.map((p) => p[1])), on = (i) => Math.abs(offs[i][1] - hh) < 1e-9;
+  let a = 0; while (on((a - 1 + RR_N) % RR_N)) a = (a - 1 + RR_N) % RR_N;
+  const run = []; for (let i = a; on(i % RR_N) && run.length < RR_N; i++) run.push(i % RR_N);
+  return run;
+}
+// evenly spaced points on a circle of radius r, starting at the top and running anticlockwise
+function circleLike(offs, r) { return offs.map((_, k) => { const a = Math.PI / 2 + (2 * Math.PI * k) / RR_N; return [r * Math.cos(a), r * Math.sin(a)]; }); }
 function placeRing(offs, cx, cy, z) { return offs.map(([x, y]) => [cx + x, cy + y, z]); }
 function lerpOffs(A, B, a) { return A.map((p, i) => [p[0] + (B[i][0] - p[0]) * a, p[1] + (B[i][1] - p[1]) * a]); }
 // circle in a horizontal plane y = const, centre (cx, cz)
@@ -7556,9 +7569,9 @@ const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2
    forward and across into a round socket (PVC) or spigot (flex) on the axis of the run. */
 function shoeSolid(p) {
   const { H, xv, zv, xe, ye, zE, rOut, rIn, t, W0 } = p;
-  const D0 = Math.max(2 * rOut, 0.11);
-  const zBack = zv - 0.095, zTurn = zv + 0.095, zSock = zE - 0.05;
-  const rT = 0.02, rB = Math.min(D0 / 2 - 0.002, 0.075);
+  const D0 = p.D0 ?? Math.max(2 * rOut, 0.11);
+  const zBack = zv - (p.back ?? 0.095), zTurn = zv + (p.turn ?? 0.095), zSock = zE - (p.sock ?? 0.05);
+  const rT = p.rT ?? 0.02, rB = Math.min(D0 / 2 - 0.002, 0.075);
   const cyA = H - D0 / 2;
   const oA = rrOffsets(W0, D0, rT, rB), iA = rrOffsets(W0 - 2 * t, D0 - 2 * t, rT - t, rB - t);
   const oC = circleLike(oA, rOut), iC = circleLike(iA, rIn);
@@ -7573,19 +7586,20 @@ function shoeSolid(p) {
   }
   ringsO.push(placeRing(oC, xe, ye, zE)); ringsI.push(placeRing(iC, xe, ye, zE));
   const R0 = placeRing(oA, xv, cyA, zBack), R0i = placeRing(iA, xv, cyA, zBack + t);
-  const top = new Set(RR_TOP.slice(0, -1)); // quads along the flat top are replaced by the lid
+  const TOP = topRun(oA), TOPi = topRun(iA);
+  const top = new Set(TOP.slice(0, -1)), topI = new Set(TOPi.slice(0, -1)); // quads along the flat top are replaced by the lid
   // outer: back cap, hull under the lid, lid with the spigot hole, loft, socket
   B.face(R0, [], [0, 0, -1]);
   B.strip(R0, ringsO[0], 1, (i) => top.has(i));
-  const hs = 0.04, nH = 64, rSo = p.spOut, rSi = p.spIn;
-  const lidO = [...RR_TOP.map((i) => R0[i]), ...RR_TOP.slice().reverse().map((i) => ringsO[0][i])];
+  const hs = p.hs ?? 0.04, nH = 64, rSo = p.spOut, rSi = p.spIn;
+  const lidO = [...TOP.map((i) => R0[i]), ...TOP.slice().reverse().map((i) => ringsO[0][i])];
   const holeO = hCircle(xv, H, zv, rSo, nH);
   B.face(lidO, [holeO], [0, 1, 0]);
   for (let j = 0; j < ringsO.length - 1; j++) B.strip(ringsO[j], ringsO[j + 1], 1);
   // inner (the air side), wound the other way
   B.face(R0i, [], [0, 0, 1]);
-  B.strip(R0i, ringsI[0], -1, (i) => top.has(i));
-  const lidI = [...RR_TOP.map((i) => R0i[i]), ...RR_TOP.slice().reverse().map((i) => ringsI[0][i])];
+  B.strip(R0i, ringsI[0], -1, (i) => topI.has(i));
+  const lidI = [...TOPi.map((i) => R0i[i]), ...TOPi.slice().reverse().map((i) => ringsI[0][i])];
   const holeI = hCircle(xv, H - t, zv, rSi, nH);
   B.face(lidI, [holeI], [0, -1, 0]);
   for (let j = 0; j < ringsI.length - 1; j++) B.strip(ringsI[j], ringsI[j + 1], -1);
@@ -7798,14 +7812,14 @@ function buildExhaust() {
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const zE = zv + 0.36;
+  const zE = zv + 0.31;
   const rIn = pvc ? r + 0.0003 : 0.0715, rEnd = pvc ? rIn + 0.003 : 0.0745; // socket round the PVC, or a spigot inside the flex
-  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.22, spOut: 0.0745, spIn: 0.0715 });
+  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.18, D0: 0.095, rT: 0.008, back: 0.09, turn: 0.08, sock: 0.04, hs: 0.03, spOut: 0.0745, spIn: 0.0715 });
   const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Its flat top covers the old ~170 mm grille opening, with a Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (50 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Over the vent it is only 95 deep, and its 180 wide flat top just covers the old ~170 mm grille opening, with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
@@ -9506,7 +9520,7 @@ async function exportPrints(btn) {
       'All walls are 3 mm: set enough perimeters to print them solid (about 7 at 0.45 mm line width).',
       'Print 1, ceiling shoe: white PETG or ASA. It is long: print it standing on its round end',
       '  with tree supports under the flat top, or cut it in two in CAD across the middle and glue with a sleeve. Push the Ø149 spigot up into the',
-      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 50 mm into its socket on silicone.',
+      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 40 mm into its socket on silicone.',
       'Print 2, slot transition: black ASA (sun and heat), 3 mm walls. Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
       'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',

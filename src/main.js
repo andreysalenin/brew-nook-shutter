@@ -2744,14 +2744,14 @@ function buildExhaust() {
   const yAt = (z) => yA - Math.max(0, z - zv) * EXH.fall; // 1° fall towards the outlet
   // PRINT 1 (white): the ceiling shoe. Its top sits flat on the ceiling over the old grille opening (Ø149 spigot up into
   // the bathroom duct), and it sweeps smoothly down, forward and across to the brick, ending round on the run's axis.
-  const zE = zv + 0.36;
+  const zE = zv + 0.31;
   const rIn = pvc ? r + 0.0003 : 0.0715, rEnd = pvc ? rIn + 0.003 : 0.0745; // socket round the PVC, or a spigot inside the flex
-  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.22, spOut: 0.0745, spIn: 0.0715 });
+  const shoeB = shoeSolid({ H, xv, zv, xe: xr, ye: yAt(zE), zE, rOut: rEnd, rIn, t: 0.003, W0: 0.18, D0: 0.095, rT: 0.008, back: 0.09, turn: 0.08, sock: 0.04, hs: 0.03, spOut: 0.0745, spIn: 0.0715 });
   const printMesh = (B, mat) => { const g = toCreasedNormals(B.geometry(), PI / 6); return new THREE.Mesh(g, mat); };
   {
     const shoe = printMesh(shoeB, MAT.asaWhite);
     const sz = (k) => Math.round((Math.max(...shoeB.v.map((v) => v[k])) - Math.min(...shoeB.v.map((v) => v[k]))) * 1000);
-    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Its flat top covers the old ~170 mm grille opening, with a Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (50 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
+    tip(shoe, 'Ceiling shoe (print 1, white)', `One printed piece in white PETG or ASA, ${sz(2)} long × ${sz(0)} wide × ${sz(1)} tall, 3 mm walls. Over the vent it is only 95 deep, and its 180 wide flat top just covers the old ~170 mm grille opening, with a 30 mm Ø149 spigot up into the bathroom duct (foil-taped) that holds it, plus a ring of VHB tape on the flat top. Inside, the air turns from straight down to straight forward while the body slides ${Math.round(Math.abs(xr - xv) * 1000)} mm across to the brick, with no corners and no low spot. It ends ${pvc ? `in a socket for the Ø${pipeOD} PVC (40 deep, 0.3 mm clearance)` : 'in a Ø149 spigot inside the flex'}. Download it as STEP or STL from Equipment → Bathroom exhaust`);
     grp.add(shoe);
     const og = shoe.geometry.clone(), P2 = og.attributes.position, N2 = og.attributes.normal; // grey silhouette against the white ceiling
     for (let i = 0; i < P2.count; i++) P2.setXYZ(i, P2.getX(i) + N2.getX(i) * 0.0018, P2.getY(i) + N2.getY(i) * 0.0018, P2.getZ(i) + N2.getZ(i) * 0.0018);
@@ -3501,7 +3501,7 @@ async function exportPrints(btn) {
       'All walls are 3 mm: set enough perimeters to print them solid (about 7 at 0.45 mm line width).',
       'Print 1, ceiling shoe: white PETG or ASA. It is long: print it standing on its round end',
       '  with tree supports under the flat top, or cut it in two in CAD across the middle and glue with a sleeve. Push the Ø149 spigot up into the',
-      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 50 mm into its socket on silicone.',
+      '  bathroom duct, foil-tape it, and add a ring of VHB tape on the flat top. The pipe goes 40 mm into its socket on silicone.',
       'Print 2, slot transition: black ASA (sun and heat), 3 mm walls. Print it standing on the flange. EPDM foam tape on the flange face,',
       '  the 49 x 239 spigot goes 38 mm into the stainless sleeve.',
       'Print 3, outlet cowl: black ASA. Print it on its front face. Slide it 8 mm over the outside end of the sleeve on neutral-cure silicone,',
